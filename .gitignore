@@ -1,0 +1,13 @@
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Never commit credentials or environment-specific config if any get added later
+wp-config.php
+.env
+*.env
+*.log

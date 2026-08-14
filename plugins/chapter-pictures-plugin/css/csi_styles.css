@@ -1,0 +1,13 @@
+
+.csi-container { max-width: 800px; margin: 20px auto; padding: 20px; border: 1px solid #ccc; border-radius: 5px; background-color: #f9f9f9; }
+.csi-container h2 { margin-bottom: 20px; text-align: center; }
+.csi-container p { margin-bottom: 15px; }
+.csi-container label { display: block; margin-bottom: 5px; font-weight: bold; }
+.csi-container input[type="number"],
+.csi-container textarea { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 3px; box-sizing: border-box; font-family: monospace; }
+.csi-container textarea { resize: vertical; }
+.csi-container input[type="submit"] { padding: 10px 20px; border-radius: 5px; cursor: pointer; }
+.csi-success { color: green; font-weight: bold; margin-top: 10px; }
+.csi-error { color: red; font-weight: bold; margin-top: 10px; }
+.csi-warning { color: orange; font-weight: bold; margin-top: 10px; }
+.csi-info { color: blue; font-weight: bold; margin-top: 10px; }

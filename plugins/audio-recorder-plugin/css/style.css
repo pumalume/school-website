@@ -1,0 +1,272 @@
+/* ==================== MOBILE-FIRST DESIGN ==================== */
+/* Container for the audio recorder */
+.arp-recorder-container {
+    margin: 10px auto;
+    padding: 20px 15px;
+    border: 2px solid #ccc;
+    max-width: 100%;
+    background: #f9f9f9;
+    border-radius: 12px;
+    font-family: Arial, sans-serif;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+/* Each section gets proper spacing */
+.arp-section {
+    margin-bottom: 20px;
+}
+
+/* ==================== CHAPTER SELECT ==================== */
+#arp-chapter-select {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 0;
+    font-size: 16px; /* Prevents zoom on iOS */
+    border: 2px solid #666;
+    border-radius: 15px;
+    box-sizing: border-box;
+    background-color: white;
+    font-weight: bold;
+}
+
+/* ==================== IMAGE DISPLAY ==================== */
+.arp-image-container {
+    text-align: center;
+    min-height: 150px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#arp-random-image {
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    max-height: 200px; /* Critical: Prevents huge images on mobile */
+    width: auto;
+    height: auto;
+    border: 2px solid #ccc;
+    border-radius: 12px;
+    object-fit: contain; /* Maintains aspect ratio */
+}
+
+.arp-image-placeholder {
+    font-size: 14px;
+    color: #666;
+    font-style: italic;
+    padding: 20px;
+}
+
+/* ==================== TIMER ==================== */
+.arp-timer-container {
+    text-align: center;
+    background-color: #fff3cd;
+    border: 2px solid #ffc107;
+    border-radius: 15px;
+    padding: 10px;
+}
+
+.arp-timer-container p {
+    margin: 0 0 5px 0;
+    font-weight: bold;
+    font-size: 14px;
+}
+
+#arp-timer-display {
+    font-size: 28px;
+    font-weight: bold;
+    color: #333;
+}
+
+/* ==================== AUDIO PLAYER ==================== */
+#arp-audio-preview {
+    display: block;
+    width: 100%;
+    margin: 0;
+    border-radius: 12px;
+}
+
+/* ==================== BUTTONS - KID-FRIENDLY ==================== */
+.arp-button-controls,
+.arp-upload-controls {
+    display: flex;
+    flex-direction: column; /* Stack vertically on mobile */
+    gap: 15px;
+    margin-bottom: 0;
+}
+
+.arp-recorder-container button {
+    width: 100%; /* Full width for easy tapping */
+    padding: 16px 20px; /* Large tap targets */
+    font-size: 18px; /* Big, readable text */
+    font-weight: bold;
+    cursor: pointer;
+    border: 3px solid #333;
+    border-radius: 25px; /* Very rounded corners */
+    background-color: #ffd700; /* Bright yellow */
+    color: #333;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.arp-recorder-container button:active {
+    transform: scale(0.97); /* Satisfying press feedback */
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+/* Start Recording - Green accent */
+#arp-start-btn {
+    background-color: #ffd700; /* Yellow */
+    border-color: #4CAF50; /* Green border */
+    color: #333;
+}
+
+#arp-start-btn:active {
+    background-color: #f0c800;
+}
+
+/* Stop Recording - Red accent */
+#arp-stop-btn {
+    background-color: #ffd700; /* Yellow */
+    border-color: #f44336; /* Red border */
+    color: #333;
+}
+
+#arp-stop-btn:active {
+    background-color: #f0c800;
+}
+
+/* Upload - Blue accent */
+#arp-upload-btn {
+    background-color: #4CAF50; /* Green for positive action */
+    border-color: #2e7d32;
+    color: white;
+}
+
+#arp-upload-btn:active {
+    background-color: #388E3C;
+}
+
+/* Cancel - Grey/neutral */
+#arp-cancel-btn {
+    background-color: #9e9e9e; /* Grey */
+    border-color: #616161;
+    color: white;
+}
+
+#arp-cancel-btn:active {
+    background-color: #757575;
+}
+
+/* Disabled button state */
+.arp-recorder-container button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+    background-color: #e0e0e0;
+    color: #999;
+    border-color: #bbb;
+    box-shadow: none;
+    transform: none;
+}
+
+/* ==================== STATUS DISPLAY ==================== */
+.arp-status-display {
+    text-align: center;
+    padding: 12px;
+    background-color: white;
+    border-radius: 12px;
+    border: 2px solid #ddd;
+    min-height: 50px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.arp-status-display p {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+}
+
+#arp-status-icon {
+    font-size: 1.8rem;
+    line-height: 1;
+}
+
+#arp-status-msg {
+    font-size: 15px;
+    font-weight: 500;
+}
+
+/* ==================== UTILITY CLASSES ==================== */
+.hidden {
+    display: none !important;
+}
+
+.arp-fade {
+    opacity: 1;
+    transition: opacity 0.4s ease-in-out;
+}
+
+.arp-fade.hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* ==================== TABLET & DESKTOP ==================== */
+@media (min-width: 600px) {
+    .arp-recorder-container {
+        max-width: 500px;
+        padding: 25px;
+    }
+    
+    #arp-random-image {
+        max-height: 350px; /* Larger on tablets */
+    }
+    
+    /* Side-by-side buttons on larger screens */
+    .arp-button-controls,
+    .arp-upload-controls {
+        flex-direction: row;
+        gap: 20px;
+    }
+    
+    .arp-recorder-container button {
+        width: auto;
+        flex: 1; /* Equal width */
+        min-width: 140px;
+    }
+}
+
+@media (min-width: 768px) {
+    .arp-recorder-container {
+        max-width: 600px;
+    }
+    
+    #arp-random-image {
+        max-height: 400px;
+    }
+    
+    .arp-recorder-container button {
+        font-size: 16px;
+        padding: 14px 24px;
+    }
+    
+}
+/* ==================== UPLOAD BUTTON PULSE ==================== */
+@keyframes arp-pulse-gold {
+    0%   { box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.7); transform: scale(1); }
+    50%  { box-shadow: 0 0 0 16px rgba(76, 175, 80, 0); transform: scale(1.05); }
+    100% { box-shadow: 0 0 0 0 rgba(76, 175, 80, 0); transform: scale(1); }
+}
+
+.arp-pulse {
+    animation: arp-pulse-gold 1.2s ease-out infinite;
+
+}
+
+
