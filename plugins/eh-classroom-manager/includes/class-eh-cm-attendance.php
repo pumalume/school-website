@@ -25,25 +25,34 @@ class EH_CM_Attendance {
         if (is_admin() || !current_user_can('edit_posts')) {
             return;
         }
-        wp_enqueue_style('eh-cm-shared');
-        wp_enqueue_script('eh-cm-attendance', EH_CM_URL . 'js/eh-cm-attendance.js', ['jquery'], EH_CM_VERSION, true);
-        wp_localize_script('eh-cm-attendance', 'ehAttendanceAjax', [
-            'ajax_url' => admin_url('admin-ajax.php'),
-            'nonce'    => wp_create_nonce('eh_attendance_nonce'),
-        ]);
+        self::enqueue_widget_assets();
     }
 
     public function render_form($atts = []) {
         if (!current_user_can('edit_posts')) {
             return '<p>You do not have permission to take attendance.</p>';
         }
+        return self::render_widget(true);
+    }
 
+    /**
+     * The actual attendance-taking widget (group dropdown + AJAX target
+     * div). Stateless and reusable - both the standalone [take_attendance_plugin]
+     * shortcode and [eh_teacher_portal]'s Attendance tab call this, so
+     * there's exactly one copy of the markup and both point at the same
+     * wp_ajax_eh_get_students / wp_ajax_eh_save_attendance handlers
+     * registered once in the constructor. Caller must already have checked
+     * current_user_can('edit_posts').
+     *
+     * @param bool $with_heading Whether to include the "Take Attendance" <h2>.
+     */
+    public static function render_widget($with_heading = false) {
         $groups = EH_CM_Data::get_groups_for_user(get_current_user_id());
 
         ob_start();
         ?>
         <div class="eh-attendance-container">
-            <h2>Take Attendance</h2>
+            <?php if ($with_heading): ?><h2>Take Attendance</h2><?php endif; ?>
 
             <?php if (empty($groups)): ?>
                 <p class="eh-no-students">No groups have been assigned to you yet. Contact your administrator.</p>
@@ -68,6 +77,16 @@ class EH_CM_Attendance {
         </div>
         <?php
         return ob_get_clean();
+    }
+
+    /** Enqueues the assets render_widget()'s markup depends on. Safe to call more than once per request. */
+    public static function enqueue_widget_assets() {
+        wp_enqueue_style('eh-cm-shared');
+        wp_enqueue_script('eh-cm-attendance', EH_CM_URL . 'js/eh-cm-attendance.js', ['jquery'], EH_CM_VERSION, true);
+        wp_localize_script('eh-cm-attendance', 'ehAttendanceAjax', [
+            'ajax_url' => admin_url('admin-ajax.php'),
+            'nonce'    => wp_create_nonce('eh_attendance_nonce'),
+        ]);
     }
 
     public function ajax_get_students() {

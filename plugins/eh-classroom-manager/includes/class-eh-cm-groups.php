@@ -3,8 +3,11 @@ defined('ABSPATH') || exit;
 
 /**
  * [eh_group_manager] - admin: create, rename, delete groups.
- * Ported from group-manager-plugin with no behavior change other than
- * routing all queries through EH_CM_Data.
+ * Ported from group-manager-plugin, routing all queries through
+ * EH_CM_Data, with a branch field added in v1.1. This page stays
+ * admin-only; teachers create groups through the newer [eh_teacher_portal]
+ * instead (which also auto-assigns the creating teacher to their group -
+ * not needed here since an admin using this page isn't trying to "own" it).
  */
 class EH_CM_Groups {
 
@@ -75,18 +78,19 @@ class EH_CM_Groups {
         if (isset($_POST['action']) && $_POST['action'] === 'add_group') {
             $group_name = sanitize_text_field($_POST['eh_group_name']);
             $program_day_id = intval($_POST['eh_group_day']);
+            $branch_id = intval($_POST['eh_group_branch'] ?? 0);
 
             $valid_ids = array_column(EH_CM_Data::get_available_days(), 'id');
             if (!in_array($program_day_id, $valid_ids)) {
                 return ['type' => 'eh-alert-error', 'text' => 'Invalid day/time selected.'];
             }
+            if (!EH_CM_Data::branch_exists($branch_id)) {
+                return ['type' => 'eh-alert-error', 'text' => 'Invalid branch selected.'];
+            }
 
-            $success = $wpdb->insert(EH_CM_Data::T_GROUPS, [
-                'groupName'      => $group_name,
-                'program_day_id' => $program_day_id,
-            ], ['%s', '%d']);
+            $new_group_id = EH_CM_Data::create_group($group_name, $program_day_id, $branch_id);
 
-            return $success
+            return $new_group_id
                 ? ['type' => 'eh-alert-success', 'text' => 'Group added successfully!']
                 : ['type' => 'eh-alert-error', 'text' => 'Error adding group.'];
         }
@@ -123,12 +127,15 @@ class EH_CM_Groups {
 
     private function render_add_form() {
         $days = EH_CM_Data::get_available_days();
+        $branches = EH_CM_Data::get_all_branches();
 
         ob_start();
         ?>
         <div class="eh-form-container">
             <?php if (empty($days)): ?>
                 <div class="eh-alert eh-alert-error">No program days found. Please add days to the ie_program_day table first.</div>
+            <?php elseif (empty($branches)): ?>
+                <div class="eh-alert eh-alert-error">No branches found. Add a branch first with the Branch Manager ([eh_branch_manager]).</div>
             <?php else: ?>
                 <form method="post" class="eh-form">
                     <?php wp_nonce_field('eh_group_action', 'eh_nonce'); ?>
@@ -136,6 +143,17 @@ class EH_CM_Groups {
                     <div class="eh-form-group">
                         <label for="eh_group_name">Group Name:</label>
                         <input type="text" id="eh_group_name" name="eh_group_name" class="eh-input" required placeholder="Enter group name">
+                    </div>
+                    <div class="eh-form-group">
+                        <label for="eh_group_branch">Branch:</label>
+                        <select id="eh_group_branch" name="eh_group_branch" class="eh-select" required>
+                            <option value="">-- Choose a branch --</option>
+                            <?php foreach ($branches as $branch): ?>
+                                <option value="<?php echo esc_attr($branch['branchId']); ?>">
+                                    <?php echo esc_html($branch['branchName']); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
                     </div>
                     <div class="eh-form-group">
                         <label for="eh_group_day">Select Day &amp; Time:</label>
@@ -175,6 +193,7 @@ class EH_CM_Groups {
                             <thead>
                                 <tr>
                                     <th>Current Name</th>
+                                    <th>Branch</th>
                                     <th>Day</th>
                                     <th>New Name</th>
                                     <th style="width: 80px; text-align: center;">Delete</th>
@@ -185,6 +204,13 @@ class EH_CM_Groups {
                                     <?php $gid = intval($group['groupId']); $name = $group['groupName']; ?>
                                     <tr>
                                         <td class="eh-group-current"><?php echo esc_html($name); ?></td>
+                                        <td>
+                                            <?php if (!empty($group['branchName'])): ?>
+                                                <span class="eh-day-badge"><?php echo esc_html($group['branchName']); ?></span>
+                                            <?php else: ?>
+                                                <span class="eh-day-badge eh-day-missing">No branch assigned</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td class="eh-group-day">
                                             <?php if (!empty($group['day_name']) && !empty($group['start_time'])): ?>
                                                 <span class="eh-day-badge"><?php echo esc_html($group['day_name'] . ' - ' . $group['start_time']); ?></span>

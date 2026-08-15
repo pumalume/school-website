@@ -1,8 +1,8 @@
 <?php
 /*
 Plugin Name: EH Student List Importer
-Description: Imports the student roster from a CSV exported from the Google Sheet master list. Supports add/update or a full replace, with a dry run and a pre-flight impact report.
-Version: 1.0
+Description: Imports the currently-enrolled student roster for a selected branch from a CSV exported from the Google Sheet master list. Supports add/update or a branch-scoped full replace, with a dry run and a pre-flight impact report.
+Version: 1.1
 Author: Spencer Rhein
 */
 
@@ -15,6 +15,7 @@ define('EH_SLI_TRANSIENT_TTL', 15 * MINUTE_IN_SECONDS);
 define('EH_SLI_TABLE_STUDENTS', 'ehStudents');
 define('EH_SLI_TABLE_GROUPS', 'ehStudentsGroup');
 define('EH_SLI_TABLE_ATTENDANCE', 'ehAttendance');
+define('EH_SLI_TABLE_BRANCHES', 'ehBranches');
 
 /**
  * Header aliases -> canonical field. Matching is case-insensitive and ignores
@@ -40,6 +41,44 @@ function eh_sli_header_map() {
 
 function eh_sli_transient_key() {
     return 'eh_sli_pending_' . get_current_user_id();
+}
+
+/* -------------------------------------------------------------------------
+ * Branches
+ *
+ * This importer is deliberately independent of the EH Classroom Manager
+ * plugin's classes (it only needs the ehBranches table, which that plugin's
+ * migration creates) - it reads the table directly via $wpdb rather than
+ * calling EH_CM_Data, so this page still works even if plugin load order
+ * ever changes. If the table doesn't exist yet, eh_sli_get_branches()
+ * returns null (distinct from an empty array) so the UI can tell the two
+ * cases apart.
+ * ---------------------------------------------------------------------- */
+
+function eh_sli_branches_table_exists() {
+    global $wpdb;
+    return (bool) $wpdb->get_var($wpdb->prepare(
+        'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s',
+        DB_NAME, EH_SLI_TABLE_BRANCHES
+    ));
+}
+
+function eh_sli_get_branches() {
+    global $wpdb;
+    if (!eh_sli_branches_table_exists()) {
+        return null;
+    }
+    return $wpdb->get_results('SELECT branchId, branchName FROM ' . EH_SLI_TABLE_BRANCHES . ' ORDER BY branchName ASC', ARRAY_A);
+}
+
+function eh_sli_branch_exists($branch_id) {
+    global $wpdb;
+    if (!$branch_id || !eh_sli_branches_table_exists()) {
+        return false;
+    }
+    return (bool) $wpdb->get_var($wpdb->prepare(
+        'SELECT COUNT(*) FROM ' . EH_SLI_TABLE_BRANCHES . ' WHERE branchId = %d', $branch_id
+    ));
 }
 
 /* -------------------------------------------------------------------------
@@ -168,26 +207,52 @@ function eh_sli_parse_csv($path) {
  * ---------------------------------------------------------------------- */
 
 /**
- * Work out what applying these rows would actually do, without changing anything.
+ * Work out what applying these rows to a given branch would actually do,
+ * without changing anything.
+ *
+ * Matching existing students by id or name is done GLOBALLY (across all
+ * branches), because studentId is a global unique key and the same student
+ * could already exist under a different branch (e.g. a real transfer, or a
+ * correction). A matched existing student who currently belongs to a
+ * different branch is flagged separately as "will_transfer_in" so that
+ * isn't silent.
+ *
+ * "replace" mode only ever deletes/reports on students already in THIS
+ * branch - other branches' rosters are never touched by an import.
  */
-function eh_sli_impact($rows, $mode) {
+function eh_sli_impact($rows, $mode, $branch_id) {
     global $wpdb;
 
-    $existing_ids = array_map('strval', $wpdb->get_col('SELECT studentId FROM ' . EH_SLI_TABLE_STUDENTS));
+    $existing_rows = $wpdb->get_results(
+        'SELECT studentId, firstName, lastName, branchId FROM ' . EH_SLI_TABLE_STUDENTS,
+        ARRAY_A
+    );
+
+    $existing_ids = [];
     $existing_by_name = [];
-    foreach ($wpdb->get_results('SELECT studentId, firstName, lastName FROM ' . EH_SLI_TABLE_STUDENTS) as $row) {
-        $existing_by_name[eh_sli_name_key($row->firstName, $row->lastName)] = (string) $row->studentId;
+    $branch_student_ids = [];
+    foreach ($existing_rows as $row) {
+        $sid = (string) $row['studentId'];
+        $existing_ids[] = $sid;
+        $existing_by_name[eh_sli_name_key($row['firstName'], $row['lastName'])] = $sid;
+        if ((int) $row['branchId'] === (int) $branch_id) {
+            $branch_student_ids[] = $sid;
+        }
     }
 
     $incoming_ids = [];
     $rows_without_id = 0;
-    $insert = $update = $unusable = 0;
+    $insert = $update = $unusable = $transferred_in = 0;
 
     foreach ($rows as $row) {
         if ($row['student_id'] !== null) {
-            $incoming_ids[] = $row['student_id'];
-            if (in_array((string) $row['student_id'], $existing_ids, true)) {
+            $sid = (string) $row['student_id'];
+            $incoming_ids[] = $sid;
+            if (in_array($sid, $existing_ids, true)) {
                 $update++;
+                if (!in_array($sid, $branch_student_ids, true)) {
+                    $transferred_in++;
+                }
             } else {
                 $insert++;
             }
@@ -195,8 +260,12 @@ function eh_sli_impact($rows, $mode) {
         }
 
         $rows_without_id++;
-        if (isset($existing_by_name[eh_sli_name_key($row['first_name'], $row['last_name'])])) {
+        $key = eh_sli_name_key($row['first_name'], $row['last_name']);
+        if (isset($existing_by_name[$key])) {
             $update++;
+            if (!in_array($existing_by_name[$key], $branch_student_ids, true)) {
+                $transferred_in++;
+            }
         } else {
             // With a text key there is no auto-increment to fall back on, so a
             // brand new student with no id in the CSV cannot be inserted.
@@ -205,43 +274,50 @@ function eh_sli_impact($rows, $mode) {
     }
 
     $impact = [
-        'incoming'          => count($rows),
-        'existing'          => count($existing_ids),
-        'will_insert'       => $insert,
-        'will_update'       => $update,
-        'unusable'          => $unusable,
-        'rows_without_id'   => $rows_without_id,
-        'orphan_attendance' => 0,
-        'orphan_groups'     => 0,
-        'deleted_students'  => 0,
+        'incoming'            => count($rows),
+        'existing_in_branch'  => count($branch_student_ids),
+        'will_insert'         => $insert,
+        'will_update'         => $update,
+        'will_transfer_in'    => $transferred_in,
+        'unusable'            => $unusable,
+        'rows_without_id'     => $rows_without_id,
+        'orphan_attendance'   => 0,
+        'orphan_groups'       => 0,
+        'deleted_students'    => 0,
+        'permanently_removed' => 0,
     ];
 
     if ($mode !== 'replace') {
         return $impact;
     }
 
-    // In replace mode every current student is deleted, so anything referencing
-    // a studentId not present in the incoming file becomes an orphan.
-    $impact['deleted_students'] = count($existing_ids);
-    $surviving = array_values(array_unique(array_map('strval', $incoming_ids)));
+    // Replace mode: this branch's current students are deleted, then the
+    // file is loaded. Anyone currently in the branch but NOT present in the
+    // incoming file is permanently removed (not just deleted-then-reinserted),
+    // and that's what would orphan their attendance/group rows.
+    $incoming_unique = array_values(array_unique($incoming_ids));
+    $ids_gone = array_values(array_diff($branch_student_ids, $incoming_unique));
 
-    $impact['orphan_attendance'] = eh_sli_count_orphans(EH_SLI_TABLE_ATTENDANCE, $surviving);
-    $impact['orphan_groups']     = eh_sli_count_orphans(EH_SLI_TABLE_GROUPS, $surviving);
+    $impact['deleted_students']    = count($branch_student_ids);
+    $impact['permanently_removed'] = count($ids_gone);
+    $impact['orphan_attendance']   = eh_sli_count_orphans(EH_SLI_TABLE_ATTENDANCE, $ids_gone);
+    $impact['orphan_groups']       = eh_sli_count_orphans(EH_SLI_TABLE_GROUPS, $ids_gone);
 
     return $impact;
 }
 
-function eh_sli_count_orphans($table, array $surviving_ids) {
+/** Counts rows in $table referencing one of the given (permanently removed) student ids. */
+function eh_sli_count_orphans($table, array $gone_ids) {
     global $wpdb;
 
-    if (!$surviving_ids) {
-        return (int) $wpdb->get_var("SELECT COUNT(*) FROM `{$table}`");
+    if (!$gone_ids) {
+        return 0;
     }
 
-    $placeholders = implode(',', array_fill(0, count($surviving_ids), '%s'));
+    $placeholders = implode(',', array_fill(0, count($gone_ids), '%s'));
     $sql = $wpdb->prepare(
-        "SELECT COUNT(*) FROM `{$table}` WHERE studentId NOT IN ({$placeholders})",
-        $surviving_ids
+        "SELECT COUNT(*) FROM `{$table}` WHERE studentId IN ({$placeholders})",
+        $gone_ids
     );
     return (int) $wpdb->get_var($sql);
 }
@@ -270,7 +346,7 @@ function eh_sli_table_engine($table) {
  * Applying the import
  * ---------------------------------------------------------------------- */
 
-function eh_sli_apply($rows, $mode) {
+function eh_sli_apply($rows, $mode, $branch_id) {
     global $wpdb;
 
     $summary = ['inserted' => 0, 'updated' => 0, 'deleted' => 0, 'failed' => 0, 'errors' => []];
@@ -279,24 +355,27 @@ function eh_sli_apply($rows, $mode) {
 
     try {
         if ($mode === 'replace') {
-            $deleted = $wpdb->query('DELETE FROM ' . EH_SLI_TABLE_STUDENTS);
+            // Scoped to this branch only - other branches' students are
+            // never touched by an import.
+            $deleted = $wpdb->delete(EH_SLI_TABLE_STUDENTS, ['branchId' => $branch_id], ['%d']);
             if ($deleted === false) {
-                throw new Exception('Failed to clear the existing student list.');
+                throw new Exception('Failed to clear the existing branch roster.');
             }
             $summary['deleted'] = (int) $deleted;
         }
 
+        // Built fresh (and in both modes) so matching reflects the state
+        // right before this loop - including, in replace mode, the delete
+        // that just ran above.
         $existing_by_name = [];
-        if ($mode !== 'replace') {
-            foreach ($wpdb->get_results('SELECT studentId, firstName, lastName FROM ' . EH_SLI_TABLE_STUDENTS) as $row) {
-                $existing_by_name[eh_sli_name_key($row->firstName, $row->lastName)] = (string) $row->studentId;
-            }
+        foreach ($wpdb->get_results('SELECT studentId, firstName, lastName FROM ' . EH_SLI_TABLE_STUDENTS) as $row) {
+            $existing_by_name[eh_sli_name_key($row->firstName, $row->lastName)] = (string) $row->studentId;
         }
 
         foreach ($rows as $row) {
             $target_id = $row['student_id'];
 
-            if ($target_id === null && $mode !== 'replace') {
+            if ($target_id === null) {
                 $key = eh_sli_name_key($row['first_name'], $row['last_name']);
                 if (isset($existing_by_name[$key])) {
                     $target_id = $existing_by_name[$key];
@@ -312,11 +391,14 @@ function eh_sli_apply($rows, $mode) {
             }
 
             if ($exists) {
+                // branchId is always set to the branch being imported into,
+                // even for a matched student previously in another branch -
+                // that's the "transfer" case flagged in the impact report.
                 $ok = $wpdb->update(
                     EH_SLI_TABLE_STUDENTS,
-                    ['firstName' => $row['first_name'], 'lastName' => $row['last_name']],
+                    ['firstName' => $row['first_name'], 'lastName' => $row['last_name'], 'branchId' => $branch_id],
                     ['studentId' => $target_id],
-                    ['%s', '%s'],
+                    ['%s', '%s', '%d'],
                     ['%s']
                 );
                 if ($ok === false) {
@@ -338,8 +420,8 @@ function eh_sli_apply($rows, $mode) {
 
             $inserted = $wpdb->insert(
                 EH_SLI_TABLE_STUDENTS,
-                ['studentId' => $target_id, 'firstName' => $row['first_name'], 'lastName' => $row['last_name']],
-                ['%s', '%s', '%s']
+                ['studentId' => $target_id, 'firstName' => $row['first_name'], 'lastName' => $row['last_name'], 'branchId' => $branch_id],
+                ['%s', '%s', '%s', '%d']
             );
 
             if ($inserted === false) {
@@ -371,7 +453,12 @@ function eh_sli_apply($rows, $mode) {
 function eh_sli_send_backup_csv() {
     global $wpdb;
 
-    $rows = $wpdb->get_results('SELECT studentId, firstName, lastName FROM ' . EH_SLI_TABLE_STUDENTS . ' ORDER BY studentId', ARRAY_A);
+    $rows = $wpdb->get_results("
+        SELECT s.studentId, s.firstName, s.lastName, s.branchId, b.branchName
+        FROM " . EH_SLI_TABLE_STUDENTS . " s
+        LEFT JOIN " . EH_SLI_TABLE_BRANCHES . " b ON s.branchId = b.branchId
+        ORDER BY s.studentId
+    ", ARRAY_A);
 
     nocache_headers();
     header('Content-Type: text/csv; charset=utf-8');
@@ -379,9 +466,9 @@ function eh_sli_send_backup_csv() {
 
     $out = fopen('php://output', 'w');
     fwrite($out, "\xEF\xBB\xBF"); // BOM so Excel opens Turkish characters correctly
-    fputcsv($out, ['student_id', 'first_name', 'last_name']);
+    fputcsv($out, ['student_id', 'first_name', 'last_name', 'branch_id', 'branch_name']);
     foreach ($rows as $row) {
-        fputcsv($out, [$row['studentId'], $row['firstName'], $row['lastName']]);
+        fputcsv($out, [$row['studentId'], $row['firstName'], $row['lastName'], $row['branchId'], $row['branchName']]);
     }
     fclose($out);
     exit;
@@ -418,8 +505,8 @@ function eh_sli_render_page() {
     <div class="wrap">
         <h1>Student List Importer</h1>
         <p>
-            Import the roster into <code><?php echo esc_html(EH_SLI_TABLE_STUDENTS); ?></code> from a CSV
-            exported from the Google Sheet master list. Expected columns:
+            Import the currently-enrolled roster for one branch into <code><?php echo esc_html(EH_SLI_TABLE_STUDENTS); ?></code>
+            from a CSV exported from the Google Sheet master list. Expected columns:
             <code>student_id</code> (optional), <code>first_name</code>, <code>last_name</code>.
         </p>
 
@@ -445,18 +532,43 @@ function eh_sli_render_page() {
         <?php endif; ?>
 
         <?php if (!$pending): ?>
-            <h2>1. Upload a CSV</h2>
-            <form method="post" enctype="multipart/form-data">
-                <?php wp_nonce_field('eh_sli_import'); ?>
-                <input type="hidden" name="eh_sli_action" value="upload">
-                <input type="file" name="eh_sli_file" accept=".csv,text/csv" required>
-                <?php submit_button('Upload and preview', 'primary', 'submit', false); ?>
-            </form>
+            <h2>1. Choose a branch and upload a CSV</h2>
+            <?php $branches = eh_sli_get_branches(); ?>
+            <?php if ($branches === null): ?>
+                <div class="notice notice-error"><p>
+                    The branches table doesn't exist yet. Activate/update the EH Classroom Manager plugin first
+                    (its upgrade routine creates <code>ehBranches</code>), then come back here.
+                </p></div>
+            <?php elseif (empty($branches)): ?>
+                <div class="notice notice-error"><p>
+                    No branches exist yet. Add at least one branch using the EH Classroom Manager's Branch Manager
+                    (<code>[eh_branch_manager]</code>) before importing students.
+                </p></div>
+            <?php else: ?>
+                <form method="post" enctype="multipart/form-data">
+                    <?php wp_nonce_field('eh_sli_import'); ?>
+                    <input type="hidden" name="eh_sli_action" value="upload">
+                    <p>
+                        <label for="eh_sli_branch"><strong>Branch:</strong></label><br>
+                        <select name="eh_sli_branch" id="eh_sli_branch" required>
+                            <option value="">-- Select a branch --</option>
+                            <?php foreach ($branches as $b): ?>
+                                <option value="<?php echo esc_attr($b['branchId']); ?>"><?php echo esc_html($b['branchName']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </p>
+                    <p>
+                        <label for="eh_sli_file"><strong>CSV file:</strong></label><br>
+                        <input type="file" name="eh_sli_file" id="eh_sli_file" accept=".csv,text/csv" required>
+                    </p>
+                    <?php submit_button('Upload and preview', 'primary', 'submit', false); ?>
+                </form>
+            <?php endif; ?>
         <?php else: eh_sli_render_preview($pending); endif; ?>
 
         <hr>
         <h2>Backup</h2>
-        <p>Download the current contents of <code><?php echo esc_html(EH_SLI_TABLE_STUDENTS); ?></code> before making changes.</p>
+        <p>Download the current contents of <code><?php echo esc_html(EH_SLI_TABLE_STUDENTS); ?></code> (all branches) before making changes.</p>
         <a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('tools.php?page=eh-student-list-importer&eh_sli_backup=1'), 'eh_sli_backup')); ?>">
             Download current list as CSV
         </a>
@@ -465,14 +577,38 @@ function eh_sli_render_page() {
 }
 
 function eh_sli_render_preview($pending) {
-    $rows   = $pending['rows'];
-    $errors = $pending['errors'];
+    $rows      = $pending['rows'];
+    $errors    = $pending['errors'];
+    $branch_id = (int) ($pending['branch_id'] ?? 0);
+
+    $branch_name = '';
+    foreach ((array) eh_sli_get_branches() as $b) {
+        if ((int) $b['branchId'] === $branch_id) {
+            $branch_name = $b['branchName'];
+            break;
+        }
+    }
+
+    if (!eh_sli_branch_exists($branch_id)) {
+        ?>
+        <div class="notice notice-error"><p>
+            The branch selected for this pending import no longer exists. Discard this upload and start again.
+        </p></div>
+        <form method="post" style="margin-top:8px">
+            <?php wp_nonce_field('eh_sli_import'); ?>
+            <input type="hidden" name="eh_sli_action" value="cancel">
+            <button type="submit" class="button">Discard this upload</button>
+        </form>
+        <?php
+        return;
+    }
     ?>
     <h2>2. Review</h2>
     <p>
         Parsed <strong><?php echo count($rows); ?></strong> usable row(s)
         from <code><?php echo esc_html($pending['filename']); ?></code>
-        (delimiter <code><?php echo esc_html($pending['delimiter']); ?></code>).
+        (delimiter <code><?php echo esc_html($pending['delimiter']); ?></code>)
+        for branch <strong><?php echo esc_html($branch_name); ?></strong>.
     </p>
 
     <?php if ($errors): ?>
@@ -507,14 +643,18 @@ function eh_sli_render_preview($pending) {
         <input type="hidden" name="eh_sli_action" value="apply">
 
         <?php
-        $add   = eh_sli_impact($rows, 'add');
-        $repl  = eh_sli_impact($rows, 'replace');
+        $add  = eh_sli_impact($rows, 'add', $branch_id);
+        $repl = eh_sli_impact($rows, 'replace', $branch_id);
         ?>
 
         <p><label>
             <input type="radio" name="eh_sli_mode" value="add" checked>
-            <strong>Add and update</strong> &mdash; inserts <?php echo (int) $add['will_insert']; ?> new,
-            updates <?php echo (int) $add['will_update']; ?> existing. Nothing is deleted.
+            <strong>Add and update</strong> &mdash; inserts <?php echo (int) $add['will_insert']; ?> new into
+            <?php echo esc_html($branch_name); ?>, updates <?php echo (int) $add['will_update']; ?> existing
+            <?php if ($add['will_transfer_in'] > 0): ?>
+                (<?php echo (int) $add['will_transfer_in']; ?> of those will be moved into <?php echo esc_html($branch_name); ?> from another branch)
+            <?php endif; ?>.
+            Nothing is deleted, and other branches are not affected.
         </label></p>
 
         <?php if (!empty($add['unusable'])): ?>
@@ -527,16 +667,19 @@ function eh_sli_render_preview($pending) {
 
         <p><label>
             <input type="radio" name="eh_sli_mode" value="replace">
-            <strong>Replace the entire list</strong> &mdash; deletes all
-            <?php echo (int) $repl['deleted_students']; ?> current students, then inserts
-            <?php echo count($rows); ?>.
+            <strong>Replace <?php echo esc_html($branch_name); ?>'s roster</strong> &mdash; deletes all
+            <?php echo (int) $repl['deleted_students']; ?> student(s) currently in this branch, then loads
+            <?php echo count($rows); ?> from the file. Other branches are never touched.
         </label></p>
 
         <div class="notice notice-error" style="padding:8px 12px">
-            <p><strong>Replace mode impact:</strong></p>
+            <p><strong>Replace mode impact (this branch only):</strong></p>
             <ul style="margin-left:18px;list-style:disc">
+                <li><strong><?php echo (int) $repl['permanently_removed']; ?> current student(s)</strong> in
+                    <?php echo esc_html($branch_name); ?> are not in the new file and would be permanently removed
+                    (not just reloaded).</li>
                 <li><?php echo (int) $repl['orphan_attendance']; ?> row(s) in
-                    <code><?php echo esc_html(EH_SLI_TABLE_ATTENDANCE); ?></code> would reference a student that no longer exists.</li>
+                    <code><?php echo esc_html(EH_SLI_TABLE_ATTENDANCE); ?></code> would reference one of those removed students.</li>
                 <li><?php echo (int) $repl['orphan_groups']; ?> row(s) in
                     <code><?php echo esc_html(EH_SLI_TABLE_GROUPS); ?></code> would be orphaned.</li>
                 <?php if ($repl['rows_without_id'] > 0): ?>
@@ -570,6 +713,11 @@ function eh_sli_render_preview($pending) {
 }
 
 function eh_sli_handle_upload() {
+    $branch_id = isset($_POST['eh_sli_branch']) ? intval($_POST['eh_sli_branch']) : 0;
+    if (!eh_sli_branch_exists($branch_id)) {
+        return '<div class="notice notice-error"><p>Please select a valid branch.</p></div>';
+    }
+
     if (empty($_FILES['eh_sli_file']['tmp_name']) || !is_uploaded_file($_FILES['eh_sli_file']['tmp_name'])) {
         return '<div class="notice notice-error"><p>No file was uploaded.</p></div>';
     }
@@ -589,6 +737,7 @@ function eh_sli_handle_upload() {
         'errors'    => $parsed['errors'],
         'delimiter' => $parsed['delimiter'],
         'filename'  => sanitize_file_name($_FILES['eh_sli_file']['name']),
+        'branch_id' => $branch_id,
     ], EH_SLI_TRANSIENT_TTL);
 
     return '';
@@ -600,6 +749,15 @@ function eh_sli_handle_apply() {
         return ['<div class="notice notice-error"><p>Nothing pending - the preview expired. Upload the file again.</p></div>', null];
     }
 
+    // The branch is taken from the transient (set at upload time), never
+    // from this POST - so there is nothing for a resubmitted/edited form to
+    // tamper with to redirect the import at apply time.
+    $branch_id = (int) ($pending['branch_id'] ?? 0);
+    if (!eh_sli_branch_exists($branch_id)) {
+        delete_transient(eh_sli_transient_key());
+        return ['<div class="notice notice-error"><p>The selected branch no longer exists. Nothing was changed - upload again.</p></div>', null];
+    }
+
     $mode = (isset($_POST['eh_sli_mode']) && $_POST['eh_sli_mode'] === 'replace') ? 'replace' : 'add';
 
     if ($mode === 'replace') {
@@ -609,7 +767,7 @@ function eh_sli_handle_apply() {
         }
     }
 
-    $summary = eh_sli_apply($pending['rows'], $mode);
+    $summary = eh_sli_apply($pending['rows'], $mode, $branch_id);
     delete_transient(eh_sli_transient_key());
 
     $class = empty($summary['rolled_back']) ? 'notice-success' : 'notice-error';

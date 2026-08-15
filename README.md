@@ -18,20 +18,28 @@ steps" below).
 
 | Plugin | What it does |
 |---|---|
-| `eh-classroom-manager` | **Current/active.** Groups, teacher-to-group assignment, and attendance in one plugin. Replaces the four plugins below. |
-| `group-manager-plugin` | Superseded by `eh-classroom-manager`. Kept for history; deactivate on the live site once the new plugin is confirmed working. |
-| `ie-StudentToGroupAssignment` | Superseded by `eh-classroom-manager`. |
-| `eh-student-attendance-plugin` | Superseded by `eh-classroom-manager`. |
-| `eh-group-attendance-report-plugin` | Superseded by `eh-classroom-manager`. |
+| `eh-classroom-manager` | **Current/active.** Branches, groups, teacher-to-group assignment, attendance, a unified teacher portal, and a minimal student dashboard. Replaces the four legacy plugins (removed from this repo on the `feature/branches-and-dashboards` branch — see note below). |
 | `student-profile-plugin` | Student-facing attendance/homework summary (logged-in student portal). Not modified as part of the classroom-manager work. |
 | `eh-student-password-changer-plugin` | Admin tool to reset a student's WordPress password. |
 | `audio-recorder-plugin` | Records student audio for homework/practice. |
 | `chapter-pictures-plugin` | Displays chapter reference images. |
 | `recording-viewer-plugin` | Lets staff review student audio recordings. |
 | `student-recording-gallery-plugin` | Student-facing gallery of their own recordings. |
-| `insert_plugin` (EH Student List Importer) | Bulk-imports students. |
+| `insert_plugin` (EH Student List Importer) | Bulk-imports the currently-enrolled roster for a selected branch. |
 | `media-scanner` (IE Chapter Media Scanner) | Scans/matches chapter media files. |
 | `practice-plugin` | Simple header/shortcode helper. |
+
+## Removed legacy plugins (`feature/branches-and-dashboards`)
+
+`group-manager-plugin`, `ie-StudentToGroupAssignment`, `eh-student-attendance-plugin`,
+and `eh-group-attendance-report-plugin` were removed from this repo on the
+`feature/branches-and-dashboards` branch — `eh-classroom-manager` fully
+replaces all four. Their history is still in git (`git log --diff-filter=D`
+if you ever need to look back). **This only removes them from source
+control** — deactivate and delete those four folders from
+`wp-content/plugins/` on the live site yourself once `eh-classroom-manager`
+is confirmed working there, otherwise their old shortcodes could still be
+registered alongside the new plugin's.
 
 ## Working with this repo
 

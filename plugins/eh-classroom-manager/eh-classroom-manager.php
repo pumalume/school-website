@@ -1,85 +1,122 @@
 <?php
 /**
  * Plugin Name: EH Classroom Manager
- * Description: Groups, teacher-to-group assignment, and attendance in one plugin. Replaces: EH Group Manager, Assign Students to Groups, EH Take Attendance, GAR Attendance Plugin.
- * Version: 1.0.0
+ * Description: Branches, groups, teacher-to-group assignment, attendance, a unified teacher portal, and a minimal student dashboard, all in one plugin. Replaces: EH Group Manager, Assign Students to Groups, EH Take Attendance, GAR Attendance Plugin.
+ * Version: 1.1.0
  * Author: Spencer Rhein
  *
  * WHY THIS PLUGIN EXISTS
  * -----------------------
  * The school site previously had four separate plugins for groups and
- * attendance (group-manager-plugin, ie-StudentToGroupAssignment,
- * eh-student-attendance-plugin, eh-group-attendance-report-plugin), each
- * re-implementing its own copy of "get groups," "get students in a group,"
- * and "compute attendance." This plugin consolidates all of that into one
- * shared data layer, and adds the piece that was missing entirely: teachers
- * are now assigned to specific groups, and "Take Attendance" only shows a
- * teacher their own groups (an administrator still sees everything).
+ * attendance, each re-implementing its own copy of "get groups," "get
+ * students in a group," and "compute attendance." This plugin consolidates
+ * all of that into one shared data layer.
  *
- * SHORTCODES (same names as the old plugins, so existing pages don't need
- * to be edited - just deactivate the four old plugins and activate this one):
- *   [eh_group_manager]              - admin: create/rename/delete groups
- *   [eh_teacher_group_assignment]   - admin: assign teachers to groups (NEW)
+ * v1.0 added teacher-to-group assignment, so "Take Attendance" only shows a
+ * teacher their own groups. v1.1 adds branches (multiple physical school
+ * locations), lets teachers create their own groups (not just admins), and
+ * adds a unified teacher portal and a minimal student dashboard, both styled
+ * to match the public site.
+ *
+ * SHORTCODES:
+ *   [eh_group_manager]              - admin: rename/delete groups
+ *   [eh_branch_manager]             - admin: add/rename/delete branches (NEW)
+ *   [eh_teacher_group_assignment]   - admin: assign teachers to groups
  *   [assign_students_to_groups]     - staff: assign students to a group
  *   [take_attendance_plugin]        - staff: take attendance for a group
  *   [gar_attendance-report-report]  - staff: view a group's attendance history
+ *   [eh_teacher_portal]             - staff: NEW unified dashboard (my groups incl. create, assign students, attendance)
+ *   [eh_student_dashboard]          - students: NEW minimal dashboard (their group + attendance only)
+ *
+ * The four original shortcodes above are kept working as-is for anyone still
+ * using those individual pages; [eh_teacher_portal] is the new all-in-one
+ * replacement for the teacher-facing three of them.
  *
  * DATABASE
  * --------
  * Reuses the existing tables (ehGroups, ehStudents, ehStudentsGroup,
- * ehAttendance, ie_program_day) so no data migration is needed. On
- * activation it adds one new table (ehGroupTeachers, a many-to-many link
- * between WordPress users and groups) and two new nullable columns on
- * ehAttendance (groupId, takenBy) so every attendance record now knows
- * which group and which teacher it was taken by. Existing attendance rows
- * are backfilled with the student's current group. Nothing is removed or
- * renamed, so any other plugin reading these tables (e.g. student-profile-plugin)
- * keeps working unmodified.
+ * ehAttendance, ie_program_day) so no data migration is needed for existing
+ * data. Schema changes are applied by run_migrations(), which is idempotent
+ * and version-gated (see maybe_upgrade()) so it runs correctly whether the
+ * plugin is freshly activated OR its files are simply overwritten in place
+ * (e.g. via FTP) without a deactivate/reactivate cycle - the latter is how
+ * this plugin actually gets deployed here, so activation hooks alone are not
+ * reliable.
+ *
+ * v1.0 added: ehGroupTeachers (many-to-many teacher<->group), and groupId/
+ * takenBy columns on ehAttendance.
+ * v1.1 adds: ehBranches (one row per physical location), and a branchId
+ * column on both ehGroups and ehStudents.
  */
 
 defined('ABSPATH') || exit;
 
-define('EH_CM_VERSION', '1.0.0');
+define('EH_CM_VERSION', '1.1.0');
 define('EH_CM_DIR', plugin_dir_path(__FILE__));
 define('EH_CM_URL', plugin_dir_url(__FILE__));
 
 require_once EH_CM_DIR . 'includes/class-eh-cm-data.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-groups.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-teachers.php';
+require_once EH_CM_DIR . 'includes/class-eh-cm-branches.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-student-assignment.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-attendance.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-attendance-report.php';
+require_once EH_CM_DIR . 'includes/class-eh-cm-teacher-portal.php';
+require_once EH_CM_DIR . 'includes/class-eh-cm-student-dashboard.php';
 
 final class EH_Classroom_Manager {
 
     public static function init() {
         add_action('wp_enqueue_scripts', [__CLASS__, 'enqueue_shared_assets']);
         add_action('admin_notices', [__CLASS__, 'maybe_show_conflict_notice']);
+        add_action('plugins_loaded', [__CLASS__, 'maybe_upgrade']);
 
         new EH_CM_Groups();
         new EH_CM_Teachers();
+        new EH_CM_Branches();
         new EH_CM_Student_Assignment();
         new EH_CM_Attendance();
         new EH_CM_Attendance_Report();
+        new EH_CM_Teacher_Portal();
+        new EH_CM_Student_Dashboard();
     }
 
     public static function enqueue_shared_assets() {
         wp_register_style('eh-cm-shared', EH_CM_URL . 'css/eh-classroom.css', [], EH_CM_VERSION);
+        wp_register_style('eh-cm-brand', EH_CM_URL . 'css/eh-brand-dashboard.css', ['eh-cm-shared'], EH_CM_VERSION);
+    }
+
+    /** Runs on fresh activation. */
+    public static function activate() {
+        self::run_migrations();
     }
 
     /**
-     * Activation: create the teacher<->group link table and extend
-     * ehAttendance with groupId/takenBy. Safe to run multiple times.
+     * Runs on every load, but only actually does anything when the stored
+     * version doesn't match this file's version. This is the path that
+     * matters in practice: this plugin is deployed by overwriting files in
+     * place, which does NOT fire register_activation_hook.
      */
-    public static function activate() {
+    public static function maybe_upgrade() {
+        if (get_option('eh_cm_version') === EH_CM_VERSION) {
+            return;
+        }
+        self::run_migrations();
+    }
+
+    /**
+     * All schema changes, additive and idempotent. Safe to run any number
+     * of times against a database at any prior version of this plugin's
+     * schema.
+     */
+    private static function run_migrations() {
         global $wpdb;
         $charset_collate = $wpdb->get_charset_collate();
 
-        $table = 'ehGroupTeachers';
-        // Table/column names here are fixed, trusted strings (not user
-        // input), so building this DDL string directly is safe.
+        // --- v1.0: teacher <-> group assignment ---
         $wpdb->query("
-            CREATE TABLE IF NOT EXISTS `{$table}` (
+            CREATE TABLE IF NOT EXISTS `ehGroupTeachers` (
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                 groupId BIGINT UNSIGNED NOT NULL,
                 teacherUserId BIGINT UNSIGNED NOT NULL,
@@ -103,6 +140,34 @@ final class EH_Classroom_Manager {
             SET a.groupId = sg.groupId
             WHERE a.groupId IS NULL
         ");
+
+        // --- v1.1: branches ---
+        $wpdb->query("
+            CREATE TABLE IF NOT EXISTS `ehBranches` (
+                branchId BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                branchName VARCHAR(191) NOT NULL,
+                dateCreated DATETIME NOT NULL,
+                PRIMARY KEY (branchId),
+                UNIQUE KEY uniq_branch_name (branchName)
+            ) {$charset_collate}
+        ");
+
+        self::maybe_add_column('ehGroups', 'branchId', 'BIGINT UNSIGNED NULL');
+        self::maybe_add_column('ehStudents', 'branchId', 'BIGINT UNSIGNED NULL');
+
+        // If there's exactly one branch on record (the common case right
+        // after upgrading a single-branch site), backfill any groups/
+        // students that don't have one yet so nothing silently disappears
+        // from existing reports/rosters after this upgrade. If there's more
+        // than one branch, we can't guess which one is right, so we leave
+        // those rows alone - the admin assigns them via the Branch Manager
+        // / student importer instead.
+        $branch_count = (int) $wpdb->get_var("SELECT COUNT(*) FROM ehBranches");
+        if ($branch_count === 1) {
+            $only_branch_id = (int) $wpdb->get_var("SELECT branchId FROM ehBranches LIMIT 1");
+            $wpdb->query($wpdb->prepare("UPDATE ehGroups SET branchId = %d WHERE branchId IS NULL", $only_branch_id));
+            $wpdb->query($wpdb->prepare("UPDATE ehStudents SET branchId = %d WHERE branchId IS NULL", $only_branch_id));
+        }
 
         update_option('eh_cm_version', EH_CM_VERSION);
     }

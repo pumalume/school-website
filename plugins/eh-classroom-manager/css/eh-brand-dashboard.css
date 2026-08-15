@@ -1,0 +1,196 @@
+/* EH Classroom Manager - "brand" theme layer.
+ *
+ * Loaded ON TOP OF eh-classroom.css (see wp_register_style dependency in
+ * eh-classroom-manager.php), and only on the two student/teacher-facing
+ * pages that are meant to feel like part of the public site rather than a
+ * generic admin tool: [eh_teacher_portal] (.eh-cm-brand) and
+ * [eh_student_dashboard] (.eh-student-dash). Every other shortcode in this
+ * plugin (group/branch/teacher managers) keeps the plain utility look from
+ * eh-classroom.css on purpose - those are internal admin screens.
+ *
+ * TOKENS
+ * ------
+ * Pulled from the live theme's own style.css (EnglishHouseTheme):
+ *   font-family: 'Helvetica Neue', Arial, sans-serif
+ *   body text:   #222
+ *   links:       #0073aa, hover #005177
+ *   header bg:   #f7f7f7
+ *   footer bg:   #f5f5f5
+ *   tagline:     #555
+ *   buttons:     background #0073aa, color #fff, border-radius 4px
+ *
+ * These are kept as CSS custom properties so that if the confirmed-active
+ * theme ever turns out to be different from what we assumed, retheming is
+ * a one-time edit to the :root block below rather than a rebuild of every
+ * rule in this file.
+ */
+
+:root {
+    --eh-brand-font: 'Helvetica Neue', Arial, sans-serif;
+    --eh-brand-text: #222;
+    --eh-brand-text-muted: #555;
+    --eh-brand-accent: #0073aa;
+    --eh-brand-accent-hover: #005177;
+    --eh-brand-bg-page: #fff;
+    --eh-brand-bg-panel: #f7f7f7;
+    --eh-brand-bg-subtle: #f5f5f5;
+    --eh-brand-border: #e2e2e2;
+    --eh-brand-radius: 4px;
+    --eh-brand-present: #2e7d32;
+    --eh-brand-absent: #d8d8d8;
+}
+
+/* ---------- Teacher portal ([eh_teacher_portal]) ---------- */
+
+.eh-cm-brand {
+    font-family: var(--eh-brand-font);
+    background: var(--eh-brand-bg-page);
+    color: var(--eh-brand-text);
+    border: 1px solid var(--eh-brand-border);
+    box-shadow: none;
+}
+
+.eh-cm-brand h2 {
+    color: var(--eh-brand-text);
+    border-bottom-color: var(--eh-brand-border);
+}
+
+.eh-cm-brand .eh-tabs {
+    background: var(--eh-brand-bg-panel);
+    border-bottom: 1px solid var(--eh-brand-border);
+}
+
+.eh-cm-brand .eh-tab {
+    font-family: var(--eh-brand-font);
+    color: var(--eh-brand-text-muted);
+}
+
+.eh-cm-brand .eh-tab.active {
+    color: var(--eh-brand-accent);
+    border-bottom-color: var(--eh-brand-accent);
+}
+
+.eh-cm-brand .eh-btn-primary,
+.eh-cm-brand .eh-btn.eh-btn-primary {
+    background: var(--eh-brand-accent);
+    color: #fff;
+    border-radius: var(--eh-brand-radius);
+    border: none;
+}
+
+.eh-cm-brand .eh-btn-primary:hover,
+.eh-cm-brand .eh-btn.eh-btn-primary:hover {
+    background: var(--eh-brand-accent-hover);
+}
+
+.eh-cm-brand .eh-input,
+.eh-cm-brand .eh-select {
+    font-family: var(--eh-brand-font);
+    border: 1px solid var(--eh-brand-border);
+    border-radius: var(--eh-brand-radius);
+    color: var(--eh-brand-text);
+}
+
+.eh-cm-brand .eh-chip {
+    background: var(--eh-brand-bg-subtle);
+    color: var(--eh-brand-text);
+    border-radius: var(--eh-brand-radius);
+}
+
+.eh-cm-brand .eh-day-badge {
+    background: var(--eh-brand-bg-subtle);
+    color: var(--eh-brand-text);
+    border-radius: var(--eh-brand-radius);
+}
+
+/* ---------- Student dashboard ([eh_student_dashboard]) ---------- */
+
+.eh-student-dash {
+    font-family: var(--eh-brand-font);
+    max-width: 480px;
+    margin: 24px auto;
+    color: var(--eh-brand-text);
+}
+
+.eh-student-dash-header {
+    margin-bottom: 16px;
+}
+
+.eh-student-dash-greeting {
+    font-size: 20px;
+    font-weight: 600;
+    margin: 0;
+    color: var(--eh-brand-text);
+}
+
+.eh-student-dash-card {
+    background: var(--eh-brand-bg-page);
+    border: 1px solid var(--eh-brand-border);
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 16px;
+}
+
+.eh-student-dash-label {
+    display: block;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--eh-brand-text-muted);
+    margin-bottom: 8px;
+}
+
+.eh-student-dash-group-name {
+    margin: 0 0 4px;
+    font-size: 26px;
+    color: var(--eh-brand-accent);
+}
+
+.eh-student-dash-schedule {
+    margin: 0;
+    color: var(--eh-brand-text-muted);
+    font-size: 14px;
+}
+
+.eh-student-dash-percentage {
+    font-size: 36px;
+    font-weight: 700;
+    color: var(--eh-brand-accent);
+    line-height: 1.2;
+}
+
+.eh-student-dash-percentage-sub {
+    display: block;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--eh-brand-text-muted);
+    margin-top: 2px;
+}
+
+.eh-student-dash-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 16px;
+}
+
+.eh-student-dash-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.eh-student-dash-dot.is-present {
+    background: var(--eh-brand-present);
+}
+
+.eh-student-dash-dot.is-absent {
+    background: var(--eh-brand-absent);
+}
+
+.eh-student-dash-empty {
+    color: var(--eh-brand-text-muted);
+    margin: 0;
+    font-size: 14px;
+}
