@@ -70,7 +70,19 @@ final class EH_Classroom_Manager {
     public static function init() {
         add_action('wp_enqueue_scripts', [__CLASS__, 'enqueue_shared_assets']);
         add_action('admin_notices', [__CLASS__, 'maybe_show_conflict_notice']);
-        add_action('plugins_loaded', [__CLASS__, 'maybe_upgrade']);
+
+        // Called directly, NOT via add_action('plugins_loaded', ...) - init()
+        // itself only ever runs as a plugins_loaded callback (see the bottom
+        // of this file), so registering another plugins_loaded callback from
+        // inside it adds to a hook that's already mid-execution. WordPress
+        // snapshots each hook's callback list at the start of that firing;
+        // anything added during the same firing is silently skipped for that
+        // pass, and plugins_loaded only fires once per request - so the
+        // added callback would never run at all. This was a real bug: it's
+        // why ehBranches never got created after deploying v1.1 by
+        // overwriting files (no fresh activation to trigger activate()
+        // instead). Calling it directly guarantees it runs every request.
+        self::maybe_upgrade();
 
         new EH_CM_Groups();
         new EH_CM_Teachers();
