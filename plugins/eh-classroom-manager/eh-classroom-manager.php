@@ -2,7 +2,7 @@
 /**
  * Plugin Name: EH Classroom Manager
  * Description: Branches, groups, teacher-to-group assignment, attendance, a unified teacher portal, and a minimal student dashboard, all in one plugin. Replaces: EH Group Manager, Assign Students to Groups, EH Take Attendance, GAR Attendance Plugin.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Author: Spencer Rhein
  *
  * WHY THIS PLUGIN EXISTS
@@ -16,7 +16,10 @@
  * teacher their own groups. v1.1 adds branches (multiple physical school
  * locations), lets teachers create their own groups (not just admins), and
  * adds a unified teacher portal and a minimal student dashboard, both styled
- * to match the public site.
+ * to match the public site. v1.2 adds an externalId column on ehStudents -
+ * a place to keep the id from an outside source sheet, now that a student's
+ * studentId is assigned by WordPress (their WP user ID) rather than taken
+ * from an import file - see EH Student List Importer for where that's used.
  *
  * SHORTCODES:
  *   [eh_group_manager]              - admin: rename/delete groups
@@ -47,11 +50,13 @@
  * takenBy columns on ehAttendance.
  * v1.1 adds: ehBranches (one row per physical location), and a branchId
  * column on both ehGroups and ehStudents.
+ * v1.2 adds: an externalId column on ehStudents (nullable, reference-only -
+ * not used for lookups anywhere in this plugin).
  */
 
 defined('ABSPATH') || exit;
 
-define('EH_CM_VERSION', '1.1.0');
+define('EH_CM_VERSION', '1.2.0');
 define('EH_CM_DIR', plugin_dir_path(__FILE__));
 define('EH_CM_URL', plugin_dir_url(__FILE__));
 
@@ -180,6 +185,12 @@ final class EH_Classroom_Manager {
             $wpdb->query($wpdb->prepare("UPDATE ehGroups SET branchId = %d WHERE branchId IS NULL", $only_branch_id));
             $wpdb->query($wpdb->prepare("UPDATE ehStudents SET branchId = %d WHERE branchId IS NULL", $only_branch_id));
         }
+
+        // --- v1.2: keep a student's original source-sheet id, purely for
+        // reference/reconciliation. Not a lookup key anywhere - a student's
+        // real identity in this system is their studentId (= their WP user
+        // ID), assigned by WordPress when their account is created.
+        self::maybe_add_column('ehStudents', 'externalId', 'VARCHAR(64) NULL');
 
         update_option('eh_cm_version', EH_CM_VERSION);
     }
