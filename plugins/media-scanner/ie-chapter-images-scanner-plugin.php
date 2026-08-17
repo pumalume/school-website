@@ -316,7 +316,7 @@ class IE_Chapter_Media_Scanner {
                                 'audio_url' => $file_url,
                                 'chapter_number' => $chapter_number
                             ],
-                            ['%s', '%s', '%s', '%s', '%d']
+                            ['%s', '%s', '%s', '%d']
                         );
                     } else {
                         $result = $wpdb->insert(

@@ -1,8 +1,8 @@
 <?php
 /*
 Plugin Name: EH Student List Importer
-Description: Imports the currently-enrolled student roster for a selected branch from a CSV exported from the Google Sheet master list. Supports add/update or a branch-scoped full replace, with a dry run and a pre-flight impact report.
-Version: 1.1
+Description: Imports the currently-enrolled student roster for a selected branch from a CSV exported from the Google Sheet master list, creating a WordPress login account for any brand-new student. Supports add/update or a branch-scoped full replace, with a dry run and a pre-flight impact report.
+Version: 1.2
 Author: Spencer Rhein
 */
 
@@ -11,6 +11,16 @@ if (!defined('ABSPATH')) exit;
 define('EH_SLI_CAP', 'manage_options');
 define('EH_SLI_MAX_BYTES', 5 * 1024 * 1024);
 define('EH_SLI_TRANSIENT_TTL', 15 * MINUTE_IN_SECONDS);
+// How long a freshly-generated batch of student passwords stays downloadable
+// after an import. Short-lived and one-time-download on purpose - see
+// eh_sli_maybe_send_new_accounts_csv().
+define('EH_SLI_NEW_ACCOUNTS_TTL', 15 * MINUTE_IN_SECONDS);
+// The WordPress role given to every new student account. 'subscriber' is
+// WordPress's own lowest-privilege built-in role (just the 'read'
+// capability - no wp-admin access, no editing anything). If this site ever
+// defines its own dedicated "Student" role, change this one constant rather
+// than hunting through the file.
+define('EH_SLI_STUDENT_ROLE', 'subscriber');
 
 define('EH_SLI_TABLE_STUDENTS', 'ehStudents');
 define('EH_SLI_TABLE_GROUPS', 'ehStudentsGroup');
@@ -41,6 +51,10 @@ function eh_sli_header_map() {
 
 function eh_sli_transient_key() {
     return 'eh_sli_pending_' . get_current_user_id();
+}
+
+function eh_sli_new_accounts_transient_key() {
+    return 'eh_sli_new_accounts_' . get_current_user_id();
 }
 
 /* -------------------------------------------------------------------------
@@ -82,6 +96,213 @@ function eh_sli_branch_exists($branch_id) {
 }
 
 /* -------------------------------------------------------------------------
+ * Student login accounts
+ *
+ * A student's studentId IS their WordPress user ID (an existing convention
+ * from student-profile-plugin and the password-changer tool, also relied on
+ * by eh-classroom-manager's student dashboard). ehStudents.studentId isn't
+ * a database auto-increment column though, so every insert needs an
+ * explicit id up front - historically that came straight from the CSV's
+ * own id column, but WordPress account IDs are assigned by WordPress
+ * itself, not chosen by a plugin. So for a brand-new student, this creates
+ * their WP account FIRST and uses whatever ID WordPress assigns as their
+ * studentId; the CSV's own id (if it had one) is kept separately in
+ * ehStudents.externalId purely as a reference back to the source sheet,
+ * never as a lookup key.
+ *
+ * This also self-heals a gap you may have hit before: a student who
+ * already has an ehStudents row but no matching WP account (their
+ * studentId is fixed, since it's referenced by ehStudentsGroup/
+ * ehAttendance, so their account has to be created with that *exact*
+ * pre-existing id - wp_insert_user() can't do that, so
+ * eh_sli_create_wp_account_with_id() writes to wp_users directly for that
+ * one case). That self-heal only fires when the existing studentId is
+ * actually a plausible WP user id (see eh_sli_looks_like_wp_user_id()) -
+ * older rows from before this convention can hold non-numeric ids (e.g.
+ * AppSheet's UNIQUEID() hex), which get flagged for manual handling
+ * instead of being forced into an account id that isn't really theirs.
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Intentionally mirrors eh-student-password-changer-plugin's word list and
+ * two-word-password algorithm exactly, so newly generated passwords look
+ * and feel the same as that tool's. Not shared code, on purpose: these are
+ * two independently-activatable WordPress plugins, and declaring the same
+ * global function name in both would fatal-error the site the instant both
+ * are active together (which they normally are here) - so this needs its
+ * own name and its own copy. If the word list in the password-changer
+ * plugin ever changes, update this one to match by hand.
+ */
+function eh_sli_password_word_list() {
+    return ['soft', 'pink', 'fast', 'blue', 'green', 'happy', 'sun', 'rabbit', 'tree', 'cloud', 'sunny', 'star', 'moon', 'river', 'wind', 'fire', 'sky', 'stone', 'leaf', 'rain'];
+}
+
+function eh_sli_generate_password() {
+    $words = eh_sli_password_word_list();
+    return $words[array_rand($words)] . $words[array_rand($words)];
+}
+
+/** Turkish characters -> their closest ASCII letter, for building usernames. */
+function eh_sli_transliterate_for_username($text) {
+    $map = [
+        'ı' => 'i', 'İ' => 'i', 'ş' => 's', 'Ş' => 's', 'ğ' => 'g', 'Ğ' => 'g',
+        'ç' => 'c', 'Ç' => 'c', 'ö' => 'o', 'Ö' => 'o', 'ü' => 'u', 'Ü' => 'u',
+    ];
+    $text = strtr($text, $map);
+    $text = function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
+    return preg_replace('/[^a-z0-9]+/', '', $text);
+}
+
+/**
+ * "firstname.lastname", lowercased and transliterated, with a numeric
+ * suffix appended if that's already taken. Returns false in the
+ * (extremely unlikely) case of 500 consecutive collisions, so a caller
+ * never loops forever.
+ */
+function eh_sli_generate_username($first_name, $last_name) {
+    $first = eh_sli_transliterate_for_username($first_name);
+    $last  = eh_sli_transliterate_for_username($last_name);
+    $base  = trim($first . '.' . $last, '.');
+    if ($base === '') {
+        $base = 'student';
+    }
+
+    // wp_users.user_login is varchar(60). eh_sli_transliterate_for_username()
+    // already strips everything down to plain [a-z0-9], so a plain strlen()
+    // is safe here (no multi-byte characters can survive it). Leave
+    // headroom for the numeric collision suffix below so a long compound
+    // name can never produce a username MySQL would silently truncate -
+    // that would desync the credentials CSV from what's actually stored.
+    $max_base_len = 55;
+    if (strlen($base) > $max_base_len) {
+        $base = substr($base, 0, $max_base_len);
+    }
+
+    $username = $base;
+    $suffix = 1;
+    while (username_exists($username)) {
+        $suffix++;
+        $username = $base . $suffix;
+        if ($suffix > 500) {
+            return false;
+        }
+    }
+    return $username;
+}
+
+/**
+ * Creates a brand-new WP account with an auto-assigned ID - the normal,
+ * safe path (plain wp_insert_user()), used for a student with no
+ * ehStudents row yet. The caller uses the returned user_id as that
+ * student's new studentId.
+ *
+ * @return array{ok: bool, user_id?: int, username?: string, password?: string, error?: string}
+ */
+function eh_sli_create_wp_account_auto($first_name, $last_name) {
+    $username = eh_sli_generate_username($first_name, $last_name);
+    if ($username === false) {
+        return ['ok' => false, 'error' => 'Could not generate a unique username.'];
+    }
+    $password = eh_sli_generate_password();
+
+    $user_id = wp_insert_user([
+        'user_login'   => $username,
+        'user_pass'    => $password,
+        'first_name'   => $first_name,
+        'last_name'    => $last_name,
+        'display_name' => trim($first_name . ' ' . $last_name),
+        'nickname'     => trim($first_name . ' ' . $last_name),
+        'role'         => EH_SLI_STUDENT_ROLE,
+    ]);
+
+    if (is_wp_error($user_id)) {
+        return ['ok' => false, 'error' => $user_id->get_error_message()];
+    }
+
+    return ['ok' => true, 'user_id' => (int) $user_id, 'username' => $username, 'password' => $password];
+}
+
+/**
+ * Creates a WP account with a SPECIFIC, pre-determined ID - only for
+ * backfilling an account onto a student who already exists in ehStudents
+ * (their studentId is fixed, referenced elsewhere) but has no WP account.
+ * wp_insert_user() has no way to choose a new user's ID (passing 'ID' to
+ * it only ever means "update this existing user"), so this writes to
+ * wp_users directly instead, then uses WP_User::set_role() and the normal
+ * user meta functions for everything else - so the resulting account is
+ * set up exactly like one wp_insert_user() would have created, just with
+ * an id we picked rather than one WordPress auto-assigned.
+ *
+ * Caller MUST have already confirmed get_userdata($student_id) is false.
+ * Runs on the same $wpdb connection as the caller's transaction, so if
+ * that transaction later rolls back, this account creation rolls back
+ * with it too (relies on wp_users/wp_usermeta being InnoDB, which is the
+ * case on any modern WordPress install).
+ *
+ * @return array{ok: bool, username?: string, password?: string, error?: string}
+ */
+function eh_sli_create_wp_account_with_id($student_id, $first_name, $last_name) {
+    global $wpdb;
+
+    $username = eh_sli_generate_username($first_name, $last_name);
+    if ($username === false) {
+        return ['ok' => false, 'error' => 'Could not generate a unique username.'];
+    }
+    $password = eh_sli_generate_password();
+
+    $inserted = $wpdb->insert($wpdb->users, [
+        'ID'              => $student_id,
+        'user_login'      => $username,
+        'user_pass'       => wp_hash_password($password),
+        'user_nicename'   => sanitize_title($username),
+        'user_email'      => '',
+        'user_registered' => current_time('mysql', true),
+        'display_name'    => trim($first_name . ' ' . $last_name),
+    ], ['%d', '%s', '%s', '%s', '%s', '%s', '%s']);
+
+    if ($inserted === false) {
+        return ['ok' => false, 'error' => 'Could not create the account (' . $wpdb->last_error . ').'];
+    }
+
+    update_user_meta($student_id, 'first_name', $first_name);
+    update_user_meta($student_id, 'last_name', $last_name);
+    update_user_meta($student_id, 'nickname', trim($first_name . ' ' . $last_name));
+    (new WP_User($student_id))->set_role(EH_SLI_STUDENT_ROLE);
+
+    clean_user_cache($student_id);
+    do_action('user_register', $student_id);
+
+    return ['ok' => true, 'username' => $username, 'password' => $password];
+}
+
+/**
+ * The self-healing check: if $student_id (an existing ehStudents row)
+ * has no WP account yet, creates one. Returns null when there was nothing
+ * to do (an account already exists), otherwise the create-result array.
+ */
+function eh_sli_ensure_account_for_existing_student($student_id, $first_name, $last_name) {
+    if (get_userdata($student_id)) {
+        return null;
+    }
+    return eh_sli_create_wp_account_with_id($student_id, $first_name, $last_name);
+}
+
+/**
+ * True only when $value is a clean positive-integer string ("47"), i.e.
+ * something that could plausibly BE a WordPress user id. studentId is
+ * stored as an opaque string (see eh_sli_parse_csv()) and can still hold
+ * pre-this-feature legacy values, including AppSheet UNIQUEID() hex
+ * strings like "5f3a9c2b" - those are NOT valid wp_users.ID values.
+ * (int) casting one silently truncates it at the first non-digit (e.g.
+ * "5f3a9c2b" -> 5), which could force-create or "self-heal" an account
+ * onto a completely unrelated, already-existing user id. Callers must
+ * check this before treating a studentId as a WP user id.
+ */
+function eh_sli_looks_like_wp_user_id($value) {
+    return is_string($value) && preg_match('/^[1-9][0-9]*$/', $value) === 1;
+}
+
+/* -------------------------------------------------------------------------
  * Admin menu
  * ---------------------------------------------------------------------- */
 
@@ -97,6 +318,40 @@ function eh_sli_maybe_send_backup() {
     }
     check_admin_referer('eh_sli_backup');
     eh_sli_send_backup_csv();
+}
+
+/**
+ * The one-time credentials download that follows an import which created
+ * new student accounts. Reads from a short-lived transient (set by
+ * eh_sli_handle_apply() right after the import runs) and deletes it
+ * immediately after reading - so this link only ever works once, and
+ * plaintext passwords don't sit around retrievable after that.
+ */
+add_action('admin_init', 'eh_sli_maybe_send_new_accounts_csv');
+function eh_sli_maybe_send_new_accounts_csv() {
+    if (!isset($_GET['page'], $_GET['eh_sli_new_accounts']) || $_GET['page'] !== 'eh-student-list-importer') {
+        return;
+    }
+    if (!current_user_can(EH_SLI_CAP)) {
+        wp_die('You do not have permission to export student credentials.');
+    }
+    check_admin_referer('eh_sli_new_accounts');
+
+    $key = eh_sli_new_accounts_transient_key();
+    $accounts = get_transient($key);
+
+    if (empty($accounts)) {
+        wp_die('This credentials link has expired or was already used. Run the import again to generate a new one.');
+    }
+
+    // Build the CSV fully in memory FIRST, and only delete the transient
+    // once that's succeeded - so if something goes wrong while building it
+    // (should never happen, but this is the only copy of these passwords),
+    // the credentials aren't lost. Only after this point do we start
+    // sending output.
+    $csv = eh_sli_build_new_accounts_csv($accounts);
+    delete_transient($key);
+    eh_sli_send_new_accounts_csv($csv);
 }
 
 add_action('admin_menu', 'eh_sli_register_page');
@@ -217,6 +472,12 @@ function eh_sli_parse_csv($path) {
  * different branch is flagged separately as "will_transfer_in" so that
  * isn't silent.
  *
+ * Every row that doesn't match an existing student now results in a new
+ * WP login account being created (their studentId comes from that account,
+ * not from the CSV - see the "Student login accounts" section above), so
+ * there's no more "unusable" case for a missing id - will_insert covers
+ * every new student, with or without a source id in the file.
+ *
  * "replace" mode only ever deletes/reports on students already in THIS
  * branch - other branches' rosters are never touched by an import.
  */
@@ -242,34 +503,32 @@ function eh_sli_impact($rows, $mode, $branch_id) {
 
     $incoming_ids = [];
     $rows_without_id = 0;
-    $insert = $update = $unusable = $transferred_in = 0;
+    $insert = $update = $transferred_in = 0;
 
     foreach ($rows as $row) {
+        $matched_id = null;
+
         if ($row['student_id'] !== null) {
             $sid = (string) $row['student_id'];
             $incoming_ids[] = $sid;
             if (in_array($sid, $existing_ids, true)) {
-                $update++;
-                if (!in_array($sid, $branch_student_ids, true)) {
-                    $transferred_in++;
-                }
-            } else {
-                $insert++;
+                $matched_id = $sid;
             }
-            continue;
+        } else {
+            $rows_without_id++;
+            $key = eh_sli_name_key($row['first_name'], $row['last_name']);
+            if (isset($existing_by_name[$key])) {
+                $matched_id = $existing_by_name[$key];
+            }
         }
 
-        $rows_without_id++;
-        $key = eh_sli_name_key($row['first_name'], $row['last_name']);
-        if (isset($existing_by_name[$key])) {
+        if ($matched_id !== null) {
             $update++;
-            if (!in_array($existing_by_name[$key], $branch_student_ids, true)) {
+            if (!in_array($matched_id, $branch_student_ids, true)) {
                 $transferred_in++;
             }
         } else {
-            // With a text key there is no auto-increment to fall back on, so a
-            // brand new student with no id in the CSV cannot be inserted.
-            $unusable++;
+            $insert++;
         }
     }
 
@@ -279,7 +538,6 @@ function eh_sli_impact($rows, $mode, $branch_id) {
         'will_insert'         => $insert,
         'will_update'         => $update,
         'will_transfer_in'    => $transferred_in,
-        'unusable'            => $unusable,
         'rows_without_id'     => $rows_without_id,
         'orphan_attendance'   => 0,
         'orphan_groups'       => 0,
@@ -342,6 +600,17 @@ function eh_sli_table_engine($table) {
     return $engine ? strtoupper($engine) : 'UNKNOWN';
 }
 
+/**
+ * Whether a rollback of eh_sli_apply()'s transaction would also undo any WP
+ * accounts it created. True on any normal modern WordPress install (WP core
+ * itself has required InnoDB since the 4.2 emoji migration) - checked
+ * explicitly rather than assumed, since eh_sli_apply() relies on it.
+ */
+function eh_sli_wp_accounts_are_transactional() {
+    global $wpdb;
+    return eh_sli_table_engine($wpdb->users) === 'INNODB' && eh_sli_table_engine($wpdb->usermeta) === 'INNODB';
+}
+
 /* -------------------------------------------------------------------------
  * Applying the import
  * ---------------------------------------------------------------------- */
@@ -349,7 +618,16 @@ function eh_sli_table_engine($table) {
 function eh_sli_apply($rows, $mode, $branch_id) {
     global $wpdb;
 
-    $summary = ['inserted' => 0, 'updated' => 0, 'deleted' => 0, 'failed' => 0, 'errors' => []];
+    $summary = ['inserted' => 0, 'updated' => 0, 'deleted' => 0, 'failed' => 0, 'errors' => [], 'new_accounts' => []];
+
+    // WP user ids touched by account creation this run, tracked so that if
+    // we roll back below, we can also bust any persistent object-cache
+    // entries a hook (e.g. something on user_register) may have populated
+    // for them mid-transaction - otherwise a site with a persistent cache
+    // (Redis/Memcached) could keep serving a cached "this user exists" hit
+    // for an account that the ROLLBACK just erased from the database,
+    // permanently blocking a legitimate self-heal retry.
+    $touched_user_ids = [];
 
     $wpdb->query('START TRANSACTION');
 
@@ -394,42 +672,102 @@ function eh_sli_apply($rows, $mode, $branch_id) {
                 // branchId is always set to the branch being imported into,
                 // even for a matched student previously in another branch -
                 // that's the "transfer" case flagged in the impact report.
+                $update_data = ['firstName' => $row['first_name'], 'lastName' => $row['last_name'], 'branchId' => $branch_id];
+                $update_formats = ['%s', '%s', '%d'];
+                if ($row['student_id'] !== null) {
+                    $update_data['externalId'] = $row['student_id'];
+                    $update_formats[] = '%s';
+                }
+
                 $ok = $wpdb->update(
                     EH_SLI_TABLE_STUDENTS,
-                    ['firstName' => $row['first_name'], 'lastName' => $row['last_name'], 'branchId' => $branch_id],
+                    $update_data,
                     ['studentId' => $target_id],
-                    ['%s', '%s', '%d'],
+                    $update_formats,
                     ['%s']
                 );
                 if ($ok === false) {
                     $summary['failed']++;
                     $summary['errors'][] = "Line {$row['line']}: update failed.";
+                    continue;
+                }
+                $summary['updated']++;
+
+                // Self-heal: this existing student might not have a WP
+                // login account yet. Doesn't fail the row if this part has
+                // trouble - their student record was saved fine either way.
+                // Only attempted when studentId actually looks like a WP
+                // user id - a legacy AppSheet UNIQUEID() hex studentId
+                // can't be forced onto wp_users.ID, and int-casting one
+                // would silently corrupt it onto an unrelated account
+                // (see eh_sli_looks_like_wp_user_id()).
+                if (eh_sli_looks_like_wp_user_id($target_id)) {
+                    $account_id = (int) $target_id;
+                    $touched_user_ids[] = $account_id;
+                    $account = eh_sli_ensure_account_for_existing_student($account_id, $row['first_name'], $row['last_name']);
+                    if ($account !== null) {
+                        if ($account['ok']) {
+                            $summary['new_accounts'][] = [
+                                'student_id' => $account_id,
+                                'first_name' => $row['first_name'],
+                                'last_name'  => $row['last_name'],
+                                'username'   => $account['username'],
+                                'password'   => $account['password'],
+                            ];
+                        } else {
+                            $summary['errors'][] = "Line {$row['line']}: student saved, but could not create a login account - {$account['error']}";
+                        }
+                    }
                 } else {
-                    $summary['updated']++;
+                    $summary['errors'][] = "Line {$row['line']}: student saved, but studentId \"{$target_id}\" is a legacy id that isn't a valid WordPress account id, so a login account couldn't be created automatically - set this student up manually.";
                 }
                 continue;
             }
 
-            if ($target_id === null) {
-                // studentId is a text key, so there is no auto-increment to fall
-                // back on - a new student without an id cannot be created.
+            // No existing match by id or name - a brand new student. Their
+            // WP account is created FIRST (see the "Student login
+            // accounts" section above for why), and its auto-assigned ID
+            // becomes their studentId; the CSV's own id (if it had one) is
+            // kept only as a reference in externalId.
+            $account = eh_sli_create_wp_account_auto($row['first_name'], $row['last_name']);
+            if (!$account['ok']) {
                 $summary['failed']++;
-                $summary['errors'][] = "Line {$row['line']}: no student_id and no existing student by that name - cannot insert.";
+                $summary['errors'][] = "Line {$row['line']}: could not create a login account - {$account['error']}";
                 continue;
             }
 
-            $inserted = $wpdb->insert(
-                EH_SLI_TABLE_STUDENTS,
-                ['studentId' => $target_id, 'firstName' => $row['first_name'], 'lastName' => $row['last_name'], 'branchId' => $branch_id],
-                ['%s', '%s', '%s', '%d']
-            );
+            $new_student_id = $account['user_id'];
+            $touched_user_ids[] = $new_student_id;
+            $insert_data = [
+                'studentId' => $new_student_id,
+                'firstName' => $row['first_name'],
+                'lastName'  => $row['last_name'],
+                'branchId'  => $branch_id,
+            ];
+            $insert_formats = ['%d', '%s', '%s', '%d'];
+            if ($row['student_id'] !== null) {
+                $insert_data['externalId'] = $row['student_id'];
+                $insert_formats[] = '%s';
+            }
+
+            $inserted = $wpdb->insert(EH_SLI_TABLE_STUDENTS, $insert_data, $insert_formats);
 
             if ($inserted === false) {
                 $summary['failed']++;
-                $summary['errors'][] = "Line {$row['line']}: insert failed - " . esc_html($wpdb->last_error);
-            } else {
-                $summary['inserted']++;
+                // Not esc_html()'d here - $summary['errors'] entries are
+                // HTML-escaped once, at render time (see eh_sli_render_page()).
+                $summary['errors'][] = "Line {$row['line']}: account created but student record failed to save - " . $wpdb->last_error;
+                continue;
             }
+
+            $summary['inserted']++;
+            $summary['new_accounts'][] = [
+                'student_id' => $new_student_id,
+                'first_name' => $row['first_name'],
+                'last_name'  => $row['last_name'],
+                'username'   => $account['username'],
+                'password'   => $account['password'],
+            ];
         }
 
         if ($summary['failed'] > 0) {
@@ -439,6 +777,21 @@ function eh_sli_apply($rows, $mode, $branch_id) {
         $wpdb->query('COMMIT');
     } catch (Exception $e) {
         $wpdb->query('ROLLBACK');
+        // Any WP accounts created earlier in this same run roll back too
+        // (same $wpdb connection/transaction, and wp_users/wp_usermeta are
+        // InnoDB on any modern WordPress install - the preview page warns
+        // if they aren't) - so this list must not be reported as real when
+        // a rollback happened.
+        $summary['new_accounts'] = [];
+        // Bust the object cache for every user id account-creation touched
+        // this run. On a persistent cache (Redis/Memcached), something
+        // hooked to user_register may have already read-and-cached that
+        // user's row while it still existed inside this now-reverted
+        // transaction; without this, a later self-heal retry could see a
+        // stale cache hit and wrongly conclude the account already exists.
+        foreach ($touched_user_ids as $uid) {
+            clean_user_cache($uid);
+        }
         $summary['errors'][] = 'Rolled back: ' . $e->getMessage();
         $summary['rolled_back'] = true;
     }
@@ -471,6 +824,38 @@ function eh_sli_send_backup_csv() {
         fputcsv($out, [$row['studentId'], $row['firstName'], $row['lastName'], $row['branchId'], $row['branchName']]);
     }
     fclose($out);
+    exit;
+}
+
+/**
+ * Renders a one-time batch of usernames/passwords (as from the
+ * new_accounts transient) to a CSV string. Never written to disk
+ * server-side - built straight from the transient into the response.
+ */
+function eh_sli_build_new_accounts_csv($accounts) {
+    $out = fopen('php://temp', 'w+');
+    fwrite($out, "\xEF\xBB\xBF");
+    fputcsv($out, ['student_id', 'first_name', 'last_name', 'username', 'password']);
+    foreach ($accounts as $account) {
+        fputcsv($out, [
+            $account['student_id'],
+            $account['first_name'],
+            $account['last_name'],
+            $account['username'],
+            $account['password'],
+        ]);
+    }
+    rewind($out);
+    $csv = stream_get_contents($out);
+    fclose($out);
+    return $csv;
+}
+
+function eh_sli_send_new_accounts_csv($csv) {
+    nocache_headers();
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename=eh-new-student-logins-' . gmdate('Ymd-His') . '.csv');
+    echo $csv;
     exit;
 }
 
@@ -520,8 +905,28 @@ function eh_sli_render_page() {
                     <tr><td>Updated</td><td><?php echo (int) $summary['updated']; ?></td></tr>
                     <tr><td>Deleted</td><td><?php echo (int) $summary['deleted']; ?></td></tr>
                     <tr><td>Failed</td><td><?php echo (int) $summary['failed']; ?></td></tr>
+                    <tr><td>New login accounts</td><td><?php echo count($summary['new_accounts']); ?></td></tr>
                 </tbody>
             </table>
+            <?php if (!empty($summary['new_accounts'])): ?>
+                <div class="notice notice-info" style="padding:10px 12px;margin-top:12px;max-width:480px">
+                    <p>
+                        <strong><?php echo count($summary['new_accounts']); ?> new student login account(s)</strong>
+                        were created with generated usernames and passwords.
+                    </p>
+                    <p>
+                        <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('tools.php?page=eh-student-list-importer&eh_sli_new_accounts=1'), 'eh_sli_new_accounts')); ?>">
+                            Download credentials CSV
+                        </a>
+                    </p>
+                    <p style="margin-bottom:0">
+                        This link works <strong>once</strong> and expires in 15 minutes - the passwords aren't stored
+                        anywhere retrievable after that, so download it now and store it somewhere secure before
+                        handing out logins. If an earlier import's credentials hadn't been downloaded yet, this
+                        file includes those too - the count above is just for this import.
+                    </p>
+                </div>
+            <?php endif; ?>
             <?php if (!empty($summary['errors'])): ?>
                 <ul style="color:#b32d2e">
                     <?php foreach (array_slice($summary['errors'], 0, 25) as $err): ?>
@@ -647,6 +1052,15 @@ function eh_sli_render_preview($pending) {
         $repl = eh_sli_impact($rows, 'replace', $branch_id);
         ?>
 
+        <?php if (!eh_sli_wp_accounts_are_transactional()): ?>
+            <div class="notice notice-warning" style="padding:8px 12px">
+                <p>Your site's <code>wp_users</code>/<code>wp_usermeta</code> tables aren't using the InnoDB
+                storage engine. If this import creates new login accounts and then fails partway through, those
+                accounts will <strong>not</strong> be automatically undone along with the rest of the import -
+                you'd need to remove them manually from Users in wp-admin.</p>
+            </div>
+        <?php endif; ?>
+
         <p><label>
             <input type="radio" name="eh_sli_mode" value="add" checked>
             <strong>Add and update</strong> &mdash; inserts <?php echo (int) $add['will_insert']; ?> new into
@@ -657,11 +1071,15 @@ function eh_sli_render_preview($pending) {
             Nothing is deleted, and other branches are not affected.
         </label></p>
 
-        <?php if (!empty($add['unusable'])): ?>
-            <p class="notice notice-warning" style="padding:8px 12px">
-                <?php echo (int) $add['unusable']; ?> row(s) have no <code>student_id</code> and match no
-                existing student by name. Because <code>studentId</code> is a text key there is no
-                auto-increment, so these cannot be inserted and will be reported as failures.
+        <?php if ($add['will_insert'] > 0): ?>
+            <p class="notice notice-info" style="padding:8px 12px">
+                <?php echo (int) $add['will_insert']; ?> row(s) will create a <strong>new student login
+                account</strong> (a username and password are generated automatically). You'll get a
+                one-time CSV download of those credentials after applying.
+                <?php if ($add['rows_without_id'] > 0): ?>
+                    <?php echo (int) $add['rows_without_id']; ?> incoming row(s) have no <code>student_id</code>
+                    and matched no existing student by name, so they're treated as new students.
+                <?php endif; ?>
             </p>
         <?php endif; ?>
 
@@ -683,8 +1101,9 @@ function eh_sli_render_preview($pending) {
                 <li><?php echo (int) $repl['orphan_groups']; ?> row(s) in
                     <code><?php echo esc_html(EH_SLI_TABLE_GROUPS); ?></code> would be orphaned.</li>
                 <?php if ($repl['rows_without_id'] > 0): ?>
-                    <li><strong><?php echo (int) $repl['rows_without_id']; ?> incoming row(s) have no student_id</strong>,
-                        so they get fresh auto-increment ids that will not match existing attendance history.</li>
+                    <li><strong><?php echo (int) $repl['rows_without_id']; ?> incoming row(s) have no student_id</strong>
+                        and match no existing student by name, so they'll get brand-new login accounts
+                        (new usernames/passwords) rather than reusing an existing one.</li>
                 <?php endif; ?>
             </ul>
             <p>These tables have no foreign keys, so nothing will stop this. Download a backup first.</p>
@@ -769,6 +1188,23 @@ function eh_sli_handle_apply() {
 
     $summary = eh_sli_apply($pending['rows'], $mode, $branch_id);
     delete_transient(eh_sli_transient_key());
+
+    // Full credentials (including plaintext passwords) live only in this
+    // short-lived transient, never in the page HTML itself - the result
+    // page below shows just a count, and eh_sli_maybe_send_new_accounts_csv()
+    // is the one place that reads and immediately deletes it. Merged with
+    // whatever's already pending (rather than overwritten) so that running
+    // a second import before downloading the first batch's CSV can't
+    // silently destroy those still-undelivered passwords - they're only
+    // ever removed once actually downloaded.
+    if (!empty($summary['new_accounts'])) {
+        $accounts_key = eh_sli_new_accounts_transient_key();
+        $pending_accounts = get_transient($accounts_key);
+        $combined_accounts = is_array($pending_accounts)
+            ? array_merge($pending_accounts, $summary['new_accounts'])
+            : $summary['new_accounts'];
+        set_transient($accounts_key, $combined_accounts, EH_SLI_NEW_ACCOUNTS_TTL);
+    }
 
     $class = empty($summary['rolled_back']) ? 'notice-success' : 'notice-error';
     $text  = empty($summary['rolled_back']) ? 'Import complete.' : 'Import failed and was rolled back.';

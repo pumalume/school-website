@@ -1,0 +1,313 @@
+/**
+ * Practice / My Recordings tabs, [eh_student_dashboard].
+ *
+ * The tab chrome around this (the page shell, the tab bar) uses the site's
+ * brand tokens from eh-brand-dashboard.css, same as the rest of the student
+ * dashboard - but the practice content itself deliberately keeps its own
+ * bolder, more playful look (big yellow buttons, generous tap targets,
+ * satisfying press feedback) carried over from the recorder tool this
+ * replaces, since that part of the design was working well for the
+ * students actually using it. Scoped entirely under .eh-practice-* /
+ * .eh-recordings-* so none of this leaks into the admin-facing screens
+ * that share eh-classroom.css.
+ *
+ * Mobile-first throughout: base rules target phones (this is where the
+ * feature is used almost exclusively), min-width queries scale up.
+ */
+
+.eh-practice-container,
+#eh-my-recordings-container {
+    font-family: var(--eh-brand-font);
+    max-width: 480px;
+    margin: 16px auto;
+}
+
+.eh-practice-section {
+    margin-bottom: 16px;
+}
+
+/* ==================== CHAPTER SELECT ==================== */
+#eh-practice-chapter {
+    width: 100%;
+    padding: 10px;
+    font-size: 16px; /* keeps iOS Safari from zooming in on focus */
+    border: 2px solid var(--eh-brand-border);
+    border-radius: 12px;
+    box-sizing: border-box;
+    background-color: #fff;
+    font-weight: 600;
+}
+
+/* ==================== PICTURE ==================== */
+.eh-practice-image-container {
+    text-align: center;
+    min-height: 140px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#eh-practice-image {
+    display: none;
+    margin: 0 auto;
+    max-width: 100%;
+    max-height: 220px;
+    border: 2px solid var(--eh-brand-border);
+    border-radius: 12px;
+    object-fit: contain;
+    transition: filter 0.35s ease, transform 0.35s ease;
+}
+
+/* Shown the instant a new picture is ready - well before the student is
+   allowed to record - heavily blurred on purpose (an "inkling," not a
+   clear view) so the short prepare countdown isn't enough time to flip
+   through a book and look the word up. Removed the moment they press
+   Start Recording. scale(1.08) hides the faint edge halo blur() leaves
+   just outside the image's actual bounds. */
+.eh-practice-image-fogged {
+    filter: blur(20px) saturate(70%);
+    transform: scale(1.08);
+}
+
+/* ==================== TIMER ==================== */
+.eh-practice-timer-container {
+    text-align: center;
+    background-color: #fff3cd;
+    border: 2px solid #ffc107;
+    border-radius: 12px;
+    padding: 10px;
+}
+
+.eh-practice-timer-container p {
+    margin: 0 0 4px;
+    font-weight: 600;
+    font-size: 14px;
+}
+
+#eh-practice-timer {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--eh-brand-text);
+}
+
+/* ==================== AUDIO PREVIEW ==================== */
+#eh-practice-preview {
+    display: block;
+    width: 100%;
+    border-radius: 12px;
+}
+
+/* ==================== BUTTONS - BIG, KID-FRIENDLY TAP TARGETS ==================== */
+.eh-practice-button-controls,
+.eh-practice-upload-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.eh-practice-container button {
+    width: 100%;
+    padding: 16px 20px; /* comfortably past the ~44px touch-target guideline */
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 3px solid var(--eh-brand-text);
+    border-radius: 22px;
+    background-color: #ffd700;
+    color: var(--eh-brand-text);
+    transition: all 0.2s ease;
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.12);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.eh-practice-container button:active {
+    transform: scale(0.97);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+#eh-practice-start-btn { border-color: #4CAF50; }
+#eh-practice-stop-btn { border-color: #f44336; }
+
+#eh-practice-upload-btn {
+    background-color: var(--eh-brand-present);
+    border-color: #1b5e20;
+    color: #fff;
+}
+
+#eh-practice-cancel-btn {
+    background-color: #9e9e9e;
+    border-color: #616161;
+    color: #fff;
+}
+
+.eh-practice-container button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+    background-color: #e0e0e0;
+    color: #999;
+    border-color: #bbb;
+    box-shadow: none;
+    transform: none;
+}
+
+@keyframes eh-practice-pulse {
+    0%   { box-shadow: 0 0 0 0 rgba(46, 125, 50, 0.6); }
+    50%  { box-shadow: 0 0 0 14px rgba(46, 125, 50, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(46, 125, 50, 0); }
+}
+
+.eh-practice-pulse {
+    animation: eh-practice-pulse 1.2s ease-out infinite;
+}
+
+/* ==================== STATUS ==================== */
+.eh-practice-status-display {
+    text-align: center;
+    padding: 12px;
+    background-color: #fff;
+    border-radius: 12px;
+    border: 2px solid var(--eh-brand-border);
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.eh-practice-status-display p {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+}
+
+#eh-practice-status-icon {
+    font-size: 1.6rem;
+    line-height: 1;
+}
+
+.hidden { display: none !important; }
+
+/* ==================== MY RECORDINGS ==================== */
+.eh-recordings-breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 14px;
+}
+
+.eh-recordings-crumb {
+    background-color: var(--eh-brand-bg-subtle);
+    border: 1px solid var(--eh-brand-border);
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    box-sizing: border-box;
+}
+
+.eh-recordings-crumb-sep {
+    color: var(--eh-brand-text-muted);
+    font-size: 13px;
+}
+
+.eh-recordings-chapter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 8px;
+}
+
+.eh-recordings-chapter-tile {
+    background-color: #ffd700;
+    border: 2px solid var(--eh-brand-text);
+    border-radius: 16px;
+    padding: 10px;
+    font-weight: 700;
+    text-align: center;
+    cursor: pointer;
+}
+
+.eh-recordings-chapter-tile:active {
+    transform: translateY(1px);
+}
+
+.eh-recordings-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid var(--eh-brand-border);
+    border-radius: 10px;
+    padding: 8px;
+    margin-bottom: 10px;
+    background: #fff;
+}
+
+.eh-recordings-thumb {
+    max-height: 64px;
+    width: auto;
+    object-fit: contain;
+    border-radius: 6px;
+    border: 1px solid var(--eh-brand-border);
+    flex-shrink: 0;
+}
+
+.eh-recordings-audio-wrap {
+    flex-grow: 1;
+    min-width: 0;
+}
+
+.eh-recordings-label {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--eh-brand-text-muted);
+    text-transform: capitalize;
+}
+
+.eh-recordings-audio-wrap audio {
+    width: 100%;
+    height: 30px;
+    display: block;
+}
+
+.eh-recordings-empty,
+.eh-recordings-error {
+    text-align: center;
+    padding: 24px;
+    color: var(--eh-brand-text-muted);
+    font-style: italic;
+}
+
+.eh-recordings-error {
+    color: #c0392b;
+    font-style: normal;
+}
+
+/* ==================== TABLET & DESKTOP ==================== */
+@media (min-width: 600px) {
+    .eh-practice-container,
+    #eh-my-recordings-container {
+        max-width: 560px;
+    }
+
+    #eh-practice-image {
+        max-height: 320px;
+    }
+
+    .eh-practice-button-controls,
+    .eh-practice-upload-controls {
+        flex-direction: row;
+    }
+
+    .eh-practice-container button {
+        width: auto;
+        flex: 1;
+        min-width: 140px;
+    }
+}

@@ -19,6 +19,9 @@ class EH_CM_Teacher_Portal {
     public function __construct() {
         add_shortcode('eh_teacher_portal', [$this, 'render']);
         add_action('wp_enqueue_scripts', [$this, 'enqueue_assets']);
+        add_action('wp_ajax_eh_portal_add_student', [$this, 'ajax_add_student']);
+        add_action('wp_ajax_eh_portal_remove_student', [$this, 'ajax_remove_student']);
+        // No wp_ajax_nopriv_ hooks - roster changes are staff-only.
     }
 
     public function enqueue_assets() {
@@ -32,7 +35,109 @@ class EH_CM_Teacher_Portal {
         wp_enqueue_style('eh-cm-shared');
         wp_enqueue_style('eh-cm-brand');
         wp_enqueue_script('eh-cm-groups', EH_CM_URL . 'js/eh-cm-groups.js', [], EH_CM_VERSION, true);
+        wp_enqueue_script('eh-cm-portal-assign', EH_CM_URL . 'js/eh-cm-portal-assign.js', [], EH_CM_VERSION, true);
+        wp_localize_script('eh-cm-portal-assign', 'ehPortalAssignAjax', [
+            'ajax_url' => admin_url('admin-ajax.php'),
+            'nonce'    => wp_create_nonce('eh_portal_action'),
+        ]);
         EH_CM_Attendance::enqueue_widget_assets();
+        EH_CM_Recordings_Review::enqueue_assets();
+        if (current_user_can('manage_options')) {
+            EH_CM_Admin_Dashboard::enqueue_assets();
+        }
+    }
+
+    /* ---------------------------------------------------------------
+     * Assign Students - AJAX endpoints
+     *
+     * These are the normal path now (the Assign Students tab below has no
+     * per-row <form> anymore). The old POST-based handle_form_submission()
+     * branch for portal_add_student/portal_remove_student is kept as a
+     * no-JS fallback and shares the exact same validation, via the two
+     * *_checked() helpers below - so there is exactly one place the
+     * authorization logic for "can this teacher add/remove this student"
+     * lives, not two copies that could drift.
+     * ------------------------------------------------------------- */
+
+    public function ajax_add_student() {
+        check_ajax_referer('eh_portal_action', 'nonce');
+        if (!current_user_can('edit_posts')) {
+            wp_send_json_error('You do not have permission to do this.', 403);
+        }
+
+        $group_id = intval($_POST['group_id'] ?? 0);
+        $student_id = intval($_POST['student_id'] ?? 0);
+        $result = self::add_student_to_group_checked(get_current_user_id(), $group_id, $student_id);
+
+        if (!$result['ok']) {
+            wp_send_json_error($result['message']);
+        }
+        wp_send_json_success(['message' => $result['message']]);
+    }
+
+    public function ajax_remove_student() {
+        check_ajax_referer('eh_portal_action', 'nonce');
+        if (!current_user_can('edit_posts')) {
+            wp_send_json_error('You do not have permission to do this.', 403);
+        }
+
+        $group_id = intval($_POST['group_id'] ?? 0);
+        $student_id = intval($_POST['student_id'] ?? 0);
+        $result = self::remove_student_from_group_checked(get_current_user_id(), $group_id, $student_id);
+
+        if (!$result['ok']) {
+            wp_send_json_error($result['message']);
+        }
+        wp_send_json_success(['message' => $result['message']]);
+    }
+
+    /**
+     * Owning group_id isn't enough on its own: the UI only lists students
+     * from the group's own branch, but that's just a display filter, not
+     * access control. Without this check, a teacher authorized for their
+     * own group could still add a student from a completely different
+     * branch by posting an arbitrary student_id directly.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    private static function add_student_to_group_checked($user_id, $group_id, $student_id) {
+        if (!EH_CM_Data::user_can_access_group($user_id, $group_id)) {
+            return ['ok' => false, 'message' => 'You are not assigned to this group.'];
+        }
+
+        $group_branch_id = EH_CM_Data::get_group_branch_id($group_id);
+        $student_branch_id = EH_CM_Data::get_student_branch_id($student_id);
+        if ($group_branch_id === null || $student_branch_id === null || $group_branch_id !== $student_branch_id) {
+            return ['ok' => false, 'message' => "That student is not in this group's branch."];
+        }
+
+        $ok = EH_CM_Data::assign_student_to_group($student_id, $group_id);
+        return $ok
+            ? ['ok' => true, 'message' => 'Student added to the group.']
+            : ['ok' => false, 'message' => 'Could not add student.'];
+    }
+
+    /**
+     * EH_CM_Data::remove_student_from_group() deletes by student_id alone,
+     * with no group_id constraint. Without this check, a teacher authorized
+     * for group A could remove any student from any group elsewhere just by
+     * posting group_id=A (which passes the ownership check above) alongside
+     * a student_id that's actually a member of a totally different group.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    private static function remove_student_from_group_checked($user_id, $group_id, $student_id) {
+        if (!EH_CM_Data::user_can_access_group($user_id, $group_id)) {
+            return ['ok' => false, 'message' => 'You are not assigned to this group.'];
+        }
+        if (!EH_CM_Data::student_is_in_group($student_id, $group_id)) {
+            return ['ok' => false, 'message' => 'That student is not currently in this group.'];
+        }
+
+        $ok = EH_CM_Data::remove_student_from_group($student_id);
+        return $ok
+            ? ['ok' => true, 'message' => 'Student removed from the group.']
+            : ['ok' => false, 'message' => 'Could not remove student.'];
     }
 
     public function render($atts = []) {
@@ -44,7 +149,13 @@ class EH_CM_Teacher_Portal {
 
         $user_id = get_current_user_id();
         $message = $this->handle_form_submission($user_id);
+        $is_admin = current_user_can('manage_options');
         $current_tab = isset($_GET['tab']) ? sanitize_text_field($_GET['tab']) : 'groups';
+        $valid_tabs = ['groups', 'assign', 'attendance', 'review', 'reset', 'admin'];
+        $admin_only_tabs = ['reset', 'admin'];
+        if (!in_array($current_tab, $valid_tabs, true) || (in_array($current_tab, $admin_only_tabs, true) && !$is_admin)) {
+            $current_tab = 'groups';
+        }
 
         ob_start();
         ?>
@@ -61,6 +172,11 @@ class EH_CM_Teacher_Portal {
                 <button class="eh-tab <?php echo $current_tab === 'groups' ? 'active' : ''; ?>" data-tab="groups">My Groups</button>
                 <button class="eh-tab <?php echo $current_tab === 'assign' ? 'active' : ''; ?>" data-tab="assign">Assign Students</button>
                 <button class="eh-tab <?php echo $current_tab === 'attendance' ? 'active' : ''; ?>" data-tab="attendance">Take Attendance</button>
+                <button class="eh-tab <?php echo $current_tab === 'review' ? 'active' : ''; ?>" data-tab="review">Review Recordings</button>
+                <?php if ($is_admin): ?>
+                    <button class="eh-tab <?php echo $current_tab === 'reset' ? 'active' : ''; ?>" data-tab="reset">Season Reset</button>
+                    <button class="eh-tab <?php echo $current_tab === 'admin' ? 'active' : ''; ?>" data-tab="admin">Admin</button>
+                <?php endif; ?>
             </div>
 
             <div class="eh-tab-content">
@@ -73,6 +189,17 @@ class EH_CM_Teacher_Portal {
                 <div id="attendance-tab" class="eh-tab-pane <?php echo $current_tab === 'attendance' ? 'active' : ''; ?>">
                     <?php echo EH_CM_Attendance::render_widget(false); ?>
                 </div>
+                <div id="review-tab" class="eh-tab-pane <?php echo $current_tab === 'review' ? 'active' : ''; ?>">
+                    <?php echo EH_CM_Recordings_Review::render_review_tab($user_id); ?>
+                </div>
+                <?php if ($is_admin): ?>
+                    <div id="reset-tab" class="eh-tab-pane <?php echo $current_tab === 'reset' ? 'active' : ''; ?>">
+                        <?php echo EH_CM_Recordings_Review::render_season_reset_tab(); ?>
+                    </div>
+                    <div id="admin-tab" class="eh-tab-pane <?php echo $current_tab === 'admin' ? 'active' : ''; ?>">
+                        <?php echo EH_CM_Admin_Dashboard::render_admin_tab(); ?>
+                    </div>
+                <?php endif; ?>
             </div>
         </div>
         <?php
@@ -140,11 +267,18 @@ class EH_CM_Teacher_Portal {
                             <th>Branch</th>
                             <th>Day</th>
                             <th>Teachers</th>
+                            <th>Activity</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($groups as $group): ?>
-                            <?php $teachers = EH_CM_Data::get_teachers_for_group($group['groupId']); ?>
+                            <?php
+                            $teachers = EH_CM_Data::get_teachers_for_group($group['groupId']);
+                            // Quick-glance only - a badge, not a report. See
+                            // get_group_stats()'s docblock for what it does
+                            // and doesn't guarantee.
+                            $stats = EH_CM_Data::get_group_stats($group['groupId']);
+                            ?>
                             <tr>
                                 <td class="eh-group-current"><?php echo esc_html($group['groupName']); ?></td>
                                 <td>
@@ -168,6 +302,22 @@ class EH_CM_Teacher_Portal {
                                         <?php foreach ($teachers as $t): ?>
                                             <span class="eh-chip"><?php echo esc_html($t['display_name']); ?></span>
                                         <?php endforeach; ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if ($stats['attendance_percentage'] === null): ?>
+                                        <span class="eh-day-badge eh-day-missing">No attendance yet</span>
+                                    <?php else: ?>
+                                        <span class="eh-day-badge"><?php echo esc_html($stats['attendance_percentage']); ?>% attendance</span>
+                                    <?php endif; ?>
+                                    <br>
+                                    <?php if ($stats['recording_count'] > 0): ?>
+                                        <span class="eh-chip">
+                                            <?php echo esc_html($stats['recording_count']); ?> recording<?php echo $stats['recording_count'] === 1 ? '' : 's'; ?>
+                                            (<?php echo esc_html($stats['students_with_recordings']); ?> student<?php echo $stats['students_with_recordings'] === 1 ? '' : 's'; ?>)
+                                        </span>
+                                    <?php else: ?>
+                                        <span class="eh-chip eh-chip-empty">No recordings yet</span>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -232,61 +382,109 @@ class EH_CM_Teacher_Portal {
         <?php elseif (empty($selected_group['branchId'])): ?>
             <div class="eh-alert eh-alert-error">This group has no branch assigned, so its roster can't be determined. Ask an admin to set its branch in the Group Manager.</div>
         <?php else: ?>
-            <?php $branch_students = EH_CM_Data::get_students_by_branch((int) $selected_group['branchId']); ?>
+            <?php
+            $branch_students = EH_CM_Data::get_students_by_branch((int) $selected_group['branchId']);
+            $roster = [];
+            $available = [];
+            foreach ($branch_students as $student) {
+                if ((int) $student->group_id === $selected_group_id) {
+                    $roster[] = $student;
+                } else {
+                    $available[] = $student;
+                }
+            }
+            ?>
             <?php if (empty($branch_students)): ?>
                 <p class="eh-no-groups">No students found at this group's branch yet. Upload a roster via the Student List Importer in wp-admin.</p>
             <?php else: ?>
-                <div class="eh-table-wrapper">
-                    <table class="eh-table">
-                        <thead>
-                            <tr>
-                                <th>Name</th>
-                                <th>Current Group</th>
-                                <th style="width: 160px;">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($branch_students as $student): ?>
-                                <?php $in_this_group = ((int) $student->group_id === $selected_group_id); ?>
-                                <tr>
-                                    <td><?php echo esc_html($student->firstName . ' ' . $student->lastName); ?></td>
-                                    <td>
-                                        <?php if ($in_this_group): ?>
-                                            <span class="eh-chip"><?php echo esc_html($selected_group['groupName']); ?></span>
-                                        <?php elseif ($student->group_id): ?>
-                                            <span class="eh-chip eh-chip-empty">Another group</span>
-                                        <?php else: ?>
-                                            <span class="eh-chip eh-chip-empty">Unassigned</span>
-                                        <?php endif; ?>
-                                    </td>
-                                    <td>
-                                        <form method="post">
-                                            <?php wp_nonce_field('eh_portal_action', 'eh_nonce'); ?>
-                                            <input type="hidden" name="tab" value="assign">
-                                            <input type="hidden" name="group_id" value="<?php echo esc_attr($selected_group_id); ?>">
-                                            <input type="hidden" name="student_id" value="<?php echo esc_attr($student->studentId); ?>">
-                                            <?php if ($in_this_group): ?>
-                                                <input type="hidden" name="action" value="portal_remove_student">
-                                                <button type="submit" class="eh-btn eh-btn-small">Remove</button>
-                                            <?php else: ?>
-                                                <input type="hidden" name="action" value="portal_add_student">
-                                                <button type="submit" class="eh-btn eh-btn-primary eh-btn-small">Add to this group</button>
-                                            <?php endif; ?>
-                                        </form>
-                                    </td>
-                                </tr>
+                <div class="eh-assign-panels" id="eh-assign-panels" data-group-id="<?php echo esc_attr($selected_group_id); ?>">
+                    <div class="eh-assign-panel eh-assign-panel-roster">
+                        <div class="eh-assign-panel-title">
+                            <h3>In this group</h3>
+                            <span class="eh-assign-count" id="eh-roster-count">
+                                <?php echo count($roster); ?> student<?php echo count($roster) === 1 ? '' : 's'; ?>
+                            </span>
+                        </div>
+                        <div class="eh-assign-list" id="eh-roster-list">
+                            <?php foreach ($roster as $student): ?>
+                                <?php echo $this->render_roster_row($student); ?>
                             <?php endforeach; ?>
-                        </tbody>
-                    </table>
+                        </div>
+                        <p class="eh-assign-empty" id="eh-roster-empty" <?php echo count($roster) ? 'style="display:none;"' : ''; ?>>
+                            No students in this group yet - add some from the right.
+                        </p>
+                    </div>
+
+                    <div class="eh-assign-panel eh-assign-panel-available">
+                        <div class="eh-assign-panel-title">
+                            <h3>Add students</h3>
+                            <span class="eh-assign-count"><?php echo count($branch_students); ?> in branch</span>
+                        </div>
+                        <div class="eh-assign-search">
+                            <input type="text" id="eh-assign-search" placeholder="Search students in this branch&hellip;" autocomplete="off">
+                        </div>
+                        <div class="eh-assign-list" id="eh-available-list">
+                            <?php foreach ($available as $student): ?>
+                                <?php echo $this->render_available_row($student); ?>
+                            <?php endforeach; ?>
+                        </div>
+                        <p class="eh-assign-empty" id="eh-available-empty" <?php echo count($available) ? 'style="display:none;"' : ''; ?>>
+                            No students match your search.
+                        </p>
+                    </div>
                 </div>
+                <div class="eh-assign-toast" id="eh-assign-toast" role="status" aria-live="polite"></div>
             <?php endif; ?>
         <?php endif; ?>
         <?php
         return ob_get_clean();
     }
 
+    /** One row in the "In this group" panel. */
+    private function render_roster_row($student) {
+        ob_start();
+        ?>
+        <div class="eh-assign-row" data-student-id="<?php echo esc_attr($student->studentId); ?>" data-student-name="<?php echo esc_attr($student->firstName . ' ' . $student->lastName); ?>">
+            <div class="eh-assign-row-info">
+                <span class="eh-assign-row-name"><?php echo esc_html($student->firstName . ' ' . $student->lastName); ?></span>
+            </div>
+            <button type="button" class="eh-btn eh-btn-small eh-assign-remove-btn">Remove</button>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+
+    /** One row in the "Add students" panel. */
+    private function render_available_row($student) {
+        $has_other_group = !empty($student->group_id);
+        $other_group_name = $has_other_group ? ($student->group_name ?: 'another group') : '';
+        ob_start();
+        ?>
+        <div class="eh-assign-row"
+             data-student-id="<?php echo esc_attr($student->studentId); ?>"
+             data-student-name="<?php echo esc_attr($student->firstName . ' ' . $student->lastName); ?>"
+             data-other-group="<?php echo $has_other_group ? '1' : '0'; ?>"
+             data-other-group-name="<?php echo esc_attr($other_group_name); ?>">
+            <div class="eh-assign-row-info">
+                <span class="eh-assign-row-name"><?php echo esc_html($student->firstName . ' ' . $student->lastName); ?></span>
+                <?php if ($has_other_group): ?>
+                    <span class="eh-assign-row-tag eh-assign-row-tag-other">Currently in <?php echo esc_html($other_group_name); ?></span>
+                <?php else: ?>
+                    <span class="eh-assign-row-tag">Unassigned</span>
+                <?php endif; ?>
+            </div>
+            <button type="button" class="eh-btn eh-btn-small <?php echo $has_other_group ? 'eh-btn-move' : 'eh-btn-primary'; ?> eh-assign-add-btn">
+                <?php echo $has_other_group ? 'Move here' : 'Add'; ?>
+            </button>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+
     /* ---------------------------------------------------------------
-     * Form handling
+     * Form handling (portal_create_group, and a no-JS fallback for
+     * add/remove-student - see the AJAX endpoints above, which are what
+     * the Assign Students tab actually uses now)
      * ------------------------------------------------------------- */
 
     private function handle_form_submission($user_id) {
@@ -322,48 +520,18 @@ class EH_CM_Teacher_Portal {
         }
 
         if ($action === 'portal_add_student' || $action === 'portal_remove_student') {
+            // No-JS fallback path only - the live UI uses the AJAX endpoints
+            // above, which run the exact same *_checked() validation.
             $group_id = intval($_POST['group_id'] ?? 0);
             $student_id = intval($_POST['student_id'] ?? 0);
 
-            // A teacher may only touch rosters for groups they're actually
-            // assigned to - re-checked here regardless of what the form posted.
-            if (!EH_CM_Data::user_can_access_group($user_id, $group_id)) {
-                return ['type' => 'eh-alert-error', 'text' => 'You are not assigned to this group.'];
-            }
+            $result = ($action === 'portal_add_student')
+                ? self::add_student_to_group_checked($user_id, $group_id, $student_id)
+                : self::remove_student_from_group_checked($user_id, $group_id, $student_id);
 
-            if ($action === 'portal_add_student') {
-                // Owning group_id isn't enough on its own: the UI only lists
-                // students from the group's own branch, but that's just a
-                // display filter, not access control. Without this check, a
-                // teacher authorized for their own group could still add a
-                // student from a completely different branch by posting an
-                // arbitrary student_id directly.
-                $group_branch_id = EH_CM_Data::get_group_branch_id($group_id);
-                $student_branch_id = EH_CM_Data::get_student_branch_id($student_id);
-                if ($group_branch_id === null || $student_branch_id === null || $group_branch_id !== $student_branch_id) {
-                    return ['type' => 'eh-alert-error', 'text' => 'That student is not in this group\'s branch.'];
-                }
-
-                $ok = EH_CM_Data::assign_student_to_group($student_id, $group_id);
-                return $ok
-                    ? ['type' => 'eh-alert-success', 'text' => 'Student added to the group.']
-                    : ['type' => 'eh-alert-error', 'text' => 'Could not add student.'];
-            }
-
-            // Same reasoning for removal: EH_CM_Data::remove_student_from_group()
-            // deletes by student_id alone, with no group_id constraint. Without
-            // this check, a teacher authorized for group A could remove any
-            // student from any group elsewhere just by posting group_id=A
-            // (which passes the ownership check above) alongside a student_id
-            // that's actually a member of a totally different group.
-            if (!EH_CM_Data::student_is_in_group($student_id, $group_id)) {
-                return ['type' => 'eh-alert-error', 'text' => 'That student is not currently in this group.'];
-            }
-
-            $ok = EH_CM_Data::remove_student_from_group($student_id);
-            return $ok
-                ? ['type' => 'eh-alert-success', 'text' => 'Student removed from the group.']
-                : ['type' => 'eh-alert-error', 'text' => 'Could not remove student.'];
+            return $result['ok']
+                ? ['type' => 'eh-alert-success', 'text' => $result['message']]
+                : ['type' => 'eh-alert-error', 'text' => $result['message']];
         }
 
         return null;

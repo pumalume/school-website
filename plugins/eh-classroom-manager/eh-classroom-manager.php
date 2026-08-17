@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: EH Classroom Manager
- * Description: Branches, groups, teacher-to-group assignment, attendance, a unified teacher portal, and a minimal student dashboard, all in one plugin. Replaces: EH Group Manager, Assign Students to Groups, EH Take Attendance, GAR Attendance Plugin.
- * Version: 1.2.0
+ * Description: Branches, groups, teacher-to-group assignment, attendance, picture+voice practice recordings, a unified teacher portal, and a student dashboard, all in one plugin. Replaces: EH Group Manager, Assign Students to Groups, EH Take Attendance, GAR Attendance Plugin, My Audio Recorder Plugin, Student Recording Gallery, Recording Viewer Plugin.
+ * Version: 1.4.0
  * Author: Spencer Rhein
  *
  * WHY THIS PLUGIN EXISTS
@@ -21,30 +21,46 @@
  * studentId is assigned by WordPress (their WP user ID) rather than taken
  * from an import file - see EH Student List Importer for where that's used.
  *
+ * v1.3 folds in the picture+voice practice/recording feature, previously
+ * three separate, unrelated plugins (My Audio Recorder Plugin, Student
+ * Recording Gallery, Recording Viewer Plugin) that shared two database
+ * tables but no code, no auth model, and no branch-awareness. See
+ * class-eh-cm-practice.php and class-eh-cm-recordings-review.php for the
+ * consolidated replacement and README.md for what changed and why.
+ *
+ * v1.4 applies the mobile touch-target/16px-input/scrollable-tabs fixes
+ * from v1.1.3's Assign Students tab to every shared .eh-* class instead of
+ * just that one screen (see css/eh-classroom.css), and adds an admin-only
+ * "Admin" tab to the teacher portal - add a teacher account, deactivate one
+ * (see EH_CM_Data::deactivate_teacher()), and a link to the existing
+ * Student List Importer - see class-eh-cm-admin-dashboard.php.
+ *
  * SHORTCODES:
  *   [eh_group_manager]              - admin: rename/delete groups
- *   [eh_branch_manager]             - admin: add/rename/delete branches (NEW)
+ *   [eh_branch_manager]             - admin: add/rename/delete branches
  *   [eh_teacher_group_assignment]   - admin: assign teachers to groups
  *   [assign_students_to_groups]     - staff: assign students to a group
  *   [take_attendance_plugin]        - staff: take attendance for a group
  *   [gar_attendance-report-report]  - staff: view a group's attendance history
- *   [eh_teacher_portal]             - staff: NEW unified dashboard (my groups incl. create, assign students, attendance)
- *   [eh_student_dashboard]          - students: NEW minimal dashboard (their group + attendance only)
+ *   [eh_teacher_portal]             - staff: unified dashboard (my groups, assign students, attendance, review recordings, and - admins only - season reset + admin)
+ *   [eh_student_dashboard]          - students: unified dashboard (their group + attendance, practice/record, my recordings)
  *
- * The four original shortcodes above are kept working as-is for anyone still
- * using those individual pages; [eh_teacher_portal] is the new all-in-one
- * replacement for the teacher-facing three of them.
+ * The four original admin/legacy shortcodes above are kept working as-is
+ * for anyone still using those individual pages; [eh_teacher_portal] and
+ * [eh_student_dashboard] are the all-in-one replacements for everything
+ * else, including the now-retired practice/recording plugins.
  *
  * DATABASE
  * --------
  * Reuses the existing tables (ehGroups, ehStudents, ehStudentsGroup,
- * ehAttendance, ie_program_day) so no data migration is needed for existing
- * data. Schema changes are applied by run_migrations(), which is idempotent
- * and version-gated (see maybe_upgrade()) so it runs correctly whether the
- * plugin is freshly activated OR its files are simply overwritten in place
- * (e.g. via FTP) without a deactivate/reactivate cycle - the latter is how
- * this plugin actually gets deployed here, so activation hooks alone are not
- * reliable.
+ * ehAttendance, ie_program_day, ie_chapter_images, ie_arp_audio_recordings,
+ * ie_student_chapter_completion) so no data migration is needed for
+ * existing data. Schema changes are applied by run_migrations(), which is
+ * idempotent and version-gated (see maybe_upgrade()) so it runs correctly
+ * whether the plugin is freshly activated OR its files are simply
+ * overwritten in place (e.g. via FTP) without a deactivate/reactivate cycle
+ * - the latter is how this plugin actually gets deployed here, so
+ * activation hooks alone are not reliable.
  *
  * v1.0 added: ehGroupTeachers (many-to-many teacher<->group), and groupId/
  * takenBy columns on ehAttendance.
@@ -52,11 +68,16 @@
  * column on both ehGroups and ehStudents.
  * v1.2 adds: an externalId column on ehStudents (nullable, reference-only -
  * not used for lookups anywhere in this plugin).
+ * v1.3 adds: CREATE TABLE IF NOT EXISTS for ie_arp_audio_recordings and
+ * ie_student_chapter_completion - both tables already existed live (created
+ * by hand at some point by the plugins this version replaces, with no
+ * migration code anywhere), so this is purely a safety net for a fresh
+ * install; it never touches the live tables' existing data or structure.
  */
 
 defined('ABSPATH') || exit;
 
-define('EH_CM_VERSION', '1.2.0');
+define('EH_CM_VERSION', '1.4.0');
 define('EH_CM_DIR', plugin_dir_path(__FILE__));
 define('EH_CM_URL', plugin_dir_url(__FILE__));
 
@@ -67,6 +88,9 @@ require_once EH_CM_DIR . 'includes/class-eh-cm-branches.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-student-assignment.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-attendance.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-attendance-report.php';
+require_once EH_CM_DIR . 'includes/class-eh-cm-practice.php';
+require_once EH_CM_DIR . 'includes/class-eh-cm-recordings-review.php';
+require_once EH_CM_DIR . 'includes/class-eh-cm-admin-dashboard.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-teacher-portal.php';
 require_once EH_CM_DIR . 'includes/class-eh-cm-student-dashboard.php';
 
@@ -95,6 +119,9 @@ final class EH_Classroom_Manager {
         new EH_CM_Student_Assignment();
         new EH_CM_Attendance();
         new EH_CM_Attendance_Report();
+        new EH_CM_Practice();
+        new EH_CM_Recordings_Review();
+        new EH_CM_Admin_Dashboard();
         new EH_CM_Teacher_Portal();
         new EH_CM_Student_Dashboard();
     }
@@ -191,6 +218,50 @@ final class EH_Classroom_Manager {
         // real identity in this system is their studentId (= their WP user
         // ID), assigned by WordPress when their account is created.
         self::maybe_add_column('ehStudents', 'externalId', 'VARCHAR(64) NULL');
+
+        // --- v1.3: practice recordings + teacher review. Both tables
+        // already exist on the live site (created by hand, no migration
+        // code anywhere, by the plugins this version replaces) - this is
+        // CREATE TABLE IF NOT EXISTS purely so a fresh install gets them
+        // too, and so the schema is finally recorded somewhere in version
+        // control. It never runs against - and can't alter - the live
+        // tables' existing data, since IF NOT EXISTS makes it a no-op there.
+        //
+        // chapter_id in both tables is the chapter NUMBER (matches
+        // ie_chapter_images.chapter_number), not the chapter folder-name
+        // string in ie_chapter_images.chapter_id - those are two different
+        // things that happen to share a confusing column name. Every query
+        // in this plugin is written against chapter_number consistently;
+        // see class-eh-cm-data.php's "Practice recordings" section for why
+        // that distinction matters.
+        $wpdb->query("
+            CREATE TABLE IF NOT EXISTS `ie_arp_audio_recordings` (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                student_id BIGINT UNSIGNED NOT NULL,
+                chapter_id INT UNSIGNED NOT NULL,
+                media_string VARCHAR(255) NOT NULL,
+                audio_url VARCHAR(500) NOT NULL,
+                timestamp DATETIME NOT NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uniq_student_chapter_media (student_id, chapter_id, media_string),
+                KEY idx_chapter_media (chapter_id, media_string)
+            ) {$charset_collate}
+        ");
+
+        $wpdb->query("
+            CREATE TABLE IF NOT EXISTS `ie_student_chapter_completion` (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                student_id BIGINT UNSIGNED NOT NULL,
+                chapter_id INT UNSIGNED NOT NULL,
+                group_id BIGINT UNSIGNED NOT NULL,
+                completion_status VARCHAR(20) NOT NULL DEFAULT 'incomplete',
+                teacher_notes TEXT NULL,
+                reviewed_by BIGINT UNSIGNED NULL,
+                reviewed_date DATETIME NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uniq_student_chapter_group (student_id, chapter_id, group_id)
+            ) {$charset_collate}
+        ");
 
         update_option('eh_cm_version', EH_CM_VERSION);
     }
