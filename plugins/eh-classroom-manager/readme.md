@@ -19,6 +19,15 @@ Changer, `chapter-pictures-plugin` (the public listening/picture grid), and
 picture + audio rows). Those stay exactly as they are - this plugin reads
 the tables `media-scanner` fills in, but doesn't replace it.
 
+## System overview
+
+![System overview: who uses this plugin, the screens each role sees, and where their actions land in the database](overview.png)
+
+GitHub only shows `.html` files as source, not rendered - so this is a
+screenshot of `overview.html`, which lives in this same folder. Open that
+file directly in a browser (double-click it, no server needed) for a
+slightly larger, live-rendered copy of the same two diagrams.
+
 ## Dataflow
 
 Who does what, on which page, and which table it lands in. Solid arrows
