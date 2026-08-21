@@ -19,6 +19,95 @@ Changer, `chapter-pictures-plugin` (the public listening/picture grid), and
 picture + audio rows). Those stay exactly as they are - this plugin reads
 the tables `media-scanner` fills in, but doesn't replace it.
 
+## Dataflow
+
+Who does what, on which page, and which table it lands in. Solid arrows
+are writes; dotted arrows are reads (or, for Season Reset, deletes).
+
+```mermaid
+flowchart LR
+
+  subgraph ADMIN["Admin (manage_options)"]
+    direction TB
+    A1["Import / update student roster<br/>Student List Importer (wp-admin)"]
+    A2["Manage branches<br/>[eh_branch_manager]"]
+    A3["Assign a teacher to a group<br/>[eh_teacher_group_assignment]"]
+    A4["Add / deactivate a teacher account<br/>Admin tab"]
+    A5["Season Reset - clear recordings<br/>Admin-only tab"]
+  end
+
+  subgraph TEACHER["Teacher - Teacher Portal"]
+    direction TB
+    T1["Create / view groups<br/>My Groups tab"]
+    T2["Add / remove students in a group<br/>Assign Students tab"]
+    T3["Take attendance<br/>Take Attendance tab"]
+    T4["Review student recordings<br/>Review Recordings tab"]
+  end
+
+  subgraph STUDENT["Student - Student Dashboard"]
+    direction TB
+    S1["Record a picture-prompted sentence<br/>Practice tab"]
+    S2["Play back own recordings<br/>My Recordings tab"]
+    S3["View own group + attendance %<br/>Overview tab"]
+  end
+
+  subgraph DB["MySQL - shared tables"]
+    direction TB
+    D_STUD[("ehStudents<br/>+ wp_users account")]
+    D_BRANCH[("ehBranches")]
+    D_GT[("ehGroupTeachers")]
+    D_USER[("wp_users / wp_usermeta<br/>teacher accounts & roles")]
+    D_GROUP[("ehGroups")]
+    D_SG[("ehStudentsGroup")]
+    D_ATT[("ehAttendance")]
+    D_COMP[("ie_student_chapter_completion")]
+    D_REC[("ie_arp_audio_recordings")]
+    D_IMG[("ie_chapter_images<br/>read-only, from media-scanner")]
+  end
+
+  A1 -- writes --> D_STUD
+  A2 -- writes --> D_BRANCH
+  A3 -- writes --> D_GT
+  A4 -- writes --> D_USER
+  A4 -. removes on deactivate .-> D_GT
+  A5 -. deletes .-> D_REC
+  A5 -. deletes .-> D_COMP
+
+  T1 -- writes --> D_GROUP
+  T2 -- writes --> D_SG
+  T3 -- writes --> D_ATT
+  T4 -- writes review --> D_COMP
+
+  S1 -- writes --> D_REC
+  S1 -. reads prompt .-> D_IMG
+  S2 -. reads .-> D_REC
+  S2 -. reads .-> D_COMP
+  S3 -. reads .-> D_ATT
+```
+
+`Play back own recordings` and `View own group + attendance %` are pure
+reads - `ie_arp_audio_recordings` + `ie_student_chapter_completion`, and
+`ehAttendance`, respectively - students never write anything there. The
+`T4 -- writes review --> D_COMP` / `S2 -. reads .-> D_COMP` pair is the
+loop that used to be missing entirely: a teacher's review (status +
+notes) sat in `ie_student_chapter_completion` with no path back to the
+student it was about - as of 1.4.1, My Recordings shows it, when one
+exists, above that chapter's recordings.
+
+A few relationships that keep the diagram from turning into a spider web,
+called out in words instead of arrows:
+- **My Groups**, **Assign Students**, **Take Attendance**, and **Review
+  Recordings** are all scoped by `ehGroupTeachers` - a teacher only ever
+  sees their own groups; an admin sees every group. Assign Students also
+  reads `ehStudents` (who's in the branch) and `ehStudentsGroup` (who's
+  currently in this group).
+- **My Groups**' activity badges and **Review Recordings**' attendance
+  context both read `ehAttendance` without writing to it.
+- Deactivating a teacher (Admin tab) demotes their WordPress role and
+  removes their `ehGroupTeachers` rows, but never touches `ehStudents`,
+  `ehAttendance`, or `ie_student_chapter_completion` rows that reference
+  them - their history stays intact and reactivating restores their access.
+
 ## Install steps
 
 1. In wp-admin -> Plugins, deactivate the seven plugins listed above. (Deactivating is enough - don't delete them yet, in case you want to roll back.)
@@ -40,6 +129,31 @@ the tables `media-scanner` fills in, but doesn't replace it.
 - **My Recordings** - lets a student play back everything they've recorded so far, most recent first.
 
 The dashboard never shows a student their own studentId/user ID anywhere - it's not something they need, so it's simply not in the markup.
+
+## Fix - 1.4.1: My Recordings now shows the teacher's review
+
+Found while writing the "Dataflow" diagram above: a teacher's chapter
+review (mark complete / needs revision / incomplete, plus notes, from
+Review Recordings) was write-only - nothing on the student side ever
+read `ie_student_chapter_completion` back. A student could be told
+"needs another try" and never see it anywhere.
+
+**What changed:** the student's own My Recordings tab now shows a small
+banner above a chapter's recordings - but only once a teacher has
+actually reviewed that chapter. A chapter that hasn't been looked at yet
+shows nothing extra, on purpose - defaulting to an "incomplete"-looking
+badge for "not reviewed yet" would read as a mark against the student
+rather than what it actually means. The banner is colored the same way
+the teacher's own screen already colors a reviewed chapter (green/
+complete, yellow/needs revision, red/incomplete), so the color language
+matches on both sides. Looked up against the student's *current* group,
+same scoping a teacher already sees when reviewing by group - if a
+student changed groups after a review was left, that old review stops
+showing here, same as it would for a teacher browsing that old group.
+
+No schema change, no new AJAX endpoint - this reuses the existing
+`eh_practice_get_my_recordings` call and the `ie_student_chapter_completion`
+table that already existed, just adds a read that wasn't there before.
 
 **For teachers** (`[eh_teacher_portal]` has a new **Review Recordings** tab):
 - A teacher sees only their own assigned groups - not every group in the school. Picking a group shows its chapters, picking a chapter shows which students have recorded it (and lets the teacher play each recording and mark it reviewed/complete).

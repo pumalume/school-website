@@ -246,7 +246,8 @@ class EH_CM_Practice {
         }
 
         $recordings = EH_CM_Data::get_student_recordings_for_chapter($student['studentId'], $chapter_number);
-        wp_send_json_success(['mode' => 'recordings', 'recordings' => $recordings]);
+        $review     = EH_CM_Data::get_student_chapter_review($student['studentId'], $chapter_number);
+        wp_send_json_success(['mode' => 'recordings', 'recordings' => $recordings, 'review' => $review]);
     }
 
     /**

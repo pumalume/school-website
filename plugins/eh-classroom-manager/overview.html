@@ -1,0 +1,538 @@
+<title>EH Classroom Manager</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  /* ============ TOKENS ============ */
+  :root {
+    --ink: #142330;
+    --paper: #F5F7F6;
+    --paper-raised: #FFFFFF;
+    --accent: #1D6FA5;
+    --accent-deep: #0F4C73;
+    --accent-soft: #E4EEF4;
+    --role-admin: #B7791F;
+    --role-admin-soft: #F5EBD9;
+    --role-teacher: #1D6FA5;
+    --role-teacher-soft: #E4EEF4;
+    --role-student: #2F8F5B;
+    --role-student-soft: #E4F1EA;
+    --line: #D7DDE0;
+    --muted: #5C6B73;
+    --diagram-bg: #142330;
+    --diagram-panel: #182B3B;
+    --diagram-fg: #F5F7F6;
+    --diagram-line: rgba(245,247,246,0.34);
+
+    --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+    --font-body: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #F2F5F4;
+      --paper: #101A22;
+      --paper-raised: #17232D;
+      --accent: #6FB7E0;
+      --accent-deep: #9ED0EC;
+      --accent-soft: rgba(111,183,224,0.14);
+      --role-admin: #E3B15D;
+      --role-admin-soft: rgba(227,177,93,0.14);
+      --role-teacher: #6FB7E0;
+      --role-teacher-soft: rgba(111,183,224,0.14);
+      --role-student: #5FC290;
+      --role-student-soft: rgba(95,194,144,0.14);
+      --line: rgba(242,245,244,0.14);
+      --muted: #9FAEB6;
+      --diagram-bg: #0A1219;
+      --diagram-panel: #0F1B24;
+      --diagram-fg: #F2F5F4;
+      --diagram-line: rgba(242,245,244,0.28);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ink: #F2F5F4;
+    --paper: #101A22;
+    --paper-raised: #17232D;
+    --accent: #6FB7E0;
+    --accent-deep: #9ED0EC;
+    --accent-soft: rgba(111,183,224,0.14);
+    --role-admin: #E3B15D;
+    --role-admin-soft: rgba(227,177,93,0.14);
+    --role-teacher: #6FB7E0;
+    --role-teacher-soft: rgba(111,183,224,0.14);
+    --role-student: #5FC290;
+    --role-student-soft: rgba(95,194,144,0.14);
+    --line: rgba(242,245,244,0.14);
+    --muted: #9FAEB6;
+    --diagram-bg: #0A1219;
+    --diagram-panel: #0F1B24;
+    --diagram-fg: #F2F5F4;
+    --diagram-line: rgba(242,245,244,0.28);
+  }
+
+  /* ============ BASE ============ */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: var(--accent-soft); color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+  h1, h2 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  .wrap { max-width: 900px; margin: 0 auto; padding: 0 28px; }
+  .wrap-wide { max-width: 1080px; margin: 0 auto; padding: 0 28px; }
+
+  section { padding: 60px 0; }
+  section + section { border-top: 1px solid var(--line); }
+
+  /* ============ HERO ============ */
+  .hero { padding: 84px 0 52px; }
+  .hero .eyebrow { margin-bottom: 18px; }
+  .hero h1 { font-size: clamp(2.3rem, 5vw, 3.4rem); line-height: 1.05; letter-spacing: -0.01em; }
+  .hero .thesis {
+    margin: 20px 0 0;
+    max-width: 60ch;
+    font-size: 1.15rem;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .role-legend { display: flex; gap: 22px; margin-top: 30px; flex-wrap: wrap; }
+  .role-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; }
+  .role-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .role-pill b { font-weight: 600; }
+
+  /* ============ STATS ============ */
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .stat-tile { background: var(--paper-raised); padding: 24px 20px; }
+  .stat-num { font-family: var(--font-display); font-size: 2.2rem; font-weight: 600; line-height: 1; color: var(--accent-deep); }
+  .stat-label { margin-top: 8px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+
+  /* ============ DIAGRAM PANELS ============ */
+  .diagram-section { padding: 0; }
+  .diagram-panel-light { background: var(--paper); padding: 60px 0; }
+  .diagram-panel-dark { background: var(--diagram-bg); color: var(--diagram-fg); padding: 60px 0; }
+  .diagram-panel-dark .eyebrow { color: rgba(242,245,244,0.55); }
+  .diagram-panel-dark h2 { color: var(--diagram-fg); }
+  .diagram-head h2 { font-size: 1.7rem; margin-top: 10px; }
+  .diagram-head .lede { max-width: 64ch; margin-top: 12px; font-size: 15px; color: var(--muted); }
+  .diagram-panel-dark .lede { color: rgba(242,245,244,0.72); }
+  figure.diagram-figure { margin: 36px 0 0; }
+  .diagram-figure svg { width: 100%; height: auto; display: block; }
+  figcaption { margin-top: 18px; font-size: 13px; color: var(--muted); max-width: 70ch; }
+  .diagram-panel-dark figcaption { color: rgba(242,245,244,0.62); }
+
+  footer { padding: 40px 0 60px; }
+  .colophon { font-size: 12.5px; color: var(--muted); }
+
+  @media (max-width: 720px) {
+    section { padding: 40px 0; }
+    .hero { padding: 52px 0 36px; }
+    .stats-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+
+<article>
+
+  <!-- ============ HERO ============ -->
+  <section class="hero">
+    <div class="wrap">
+      <div class="eyebrow">System overview</div>
+      <h1>EH Classroom Manager</h1>
+      <p class="thesis">One WordPress plugin, three roles, and a single set of shared tables underneath &mdash; admins manage the roster and staff, teachers run their groups, and students practice and check their own progress.</p>
+      <div class="role-legend">
+        <span class="role-pill"><span class="role-dot" style="background: var(--role-admin);"></span><b>Admin</b> &mdash; runs the school</span>
+        <span class="role-pill"><span class="role-dot" style="background: var(--role-teacher);"></span><b>Teacher</b> &mdash; runs a group</span>
+        <span class="role-pill"><span class="role-dot" style="background: var(--role-student);"></span><b>Student</b> &mdash; attends &amp; practices</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ STATS ============ -->
+  <section>
+    <div class="wrap">
+      <div class="stats-grid">
+        <div class="stat-tile">
+          <div class="stat-num tabular">3</div>
+          <div class="stat-label">user roles, one login-gated site</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-num tabular">2</div>
+          <div class="stat-label">role portals covering 9 tabs between them</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-num tabular">3</div>
+          <div class="stat-label">standalone admin-only pages</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-num tabular">8</div>
+          <div class="stat-label">shared database tables everything reads &amp; writes through</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ UI FLOW DIAGRAM ============ -->
+  <section class="diagram-section">
+    <div class="diagram-panel-light">
+      <div class="wrap-wide">
+        <div class="diagram-head">
+          <div class="eyebrow">UI flow</div>
+          <h2>Where each role lands, and what they can reach from there</h2>
+          <p class="lede">Two consolidated, tabbed portals do almost all the work &mdash; a wide one for teachers (with two tabs locked to admins) and a narrow one for students &mdash; plus three small standalone pages an admin uses occasionally.</p>
+        </div>
+
+        <figure class="diagram-figure">
+          <svg viewBox="0 0 1000 700" role="img" aria-label="Diagram of the site's screens: three standalone admin pages at top (Student List Importer, Branch Manager, Teacher-Group Assignment); below, a wide Teacher Portal frame with six tabs, two locked to admins, and a narrower Student Dashboard frame with three tabs.">
+
+            <!-- section label -->
+            <text x="40" y="30" font-family="IBM Plex Mono, monospace" font-size="11.5" letter-spacing="0.08em" fill="var(--role-admin)">ADMIN &middot; STANDALONE PAGES</text>
+
+            <!-- Standalone card 1: Importer -->
+            <g font-family="IBM Plex Sans, sans-serif">
+              <rect x="40" y="46" width="300" height="150" rx="10" fill="none" stroke="var(--role-admin)" stroke-opacity="0.55"/>
+              <rect x="40" y="46" width="300" height="30" rx="10" fill="var(--role-admin-soft)"/>
+              <rect x="40" y="66" width="300" height="10" fill="var(--role-admin-soft)"/>
+              <text x="190" y="66" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">Student List Importer</text>
+              <!-- icon: upload into tray -->
+              <g transform="translate(75,96)" stroke="var(--role-admin)" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="0" x2="12" y2="20"/>
+                <polyline points="5,9 12,0 19,9"/>
+                <path d="M0,26 L0,32 L24,32 L24,26"/>
+              </g>
+              <text x="190" y="150" text-anchor="middle" font-size="12" fill="var(--ink)">wp-admin &middot; bulk CSV upload,</text>
+              <text x="190" y="168" text-anchor="middle" font-size="12" fill="var(--ink)">branch-scoped</text>
+            </g>
+
+            <!-- Standalone card 2: Branch Manager -->
+            <g font-family="IBM Plex Sans, sans-serif">
+              <rect x="360" y="46" width="300" height="150" rx="10" fill="none" stroke="var(--role-admin)" stroke-opacity="0.55"/>
+              <rect x="360" y="46" width="300" height="30" rx="10" fill="var(--role-admin-soft)"/>
+              <rect x="360" y="66" width="300" height="10" fill="var(--role-admin-soft)"/>
+              <text x="510" y="66" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">[eh_branch_manager]</text>
+              <!-- icon: list with plus -->
+              <g transform="translate(480,96)" stroke="var(--role-admin)" stroke-width="1.8" fill="none" stroke-linecap="round">
+                <line x1="0" y1="2" x2="26" y2="2"/>
+                <line x1="0" y1="10" x2="26" y2="10"/>
+                <line x1="0" y1="18" x2="18" y2="18"/>
+                <circle cx="30" cy="18" r="7" stroke-width="1.6"/>
+                <line x1="30" y1="15" x2="30" y2="21"/>
+                <line x1="27" y1="18" x2="33" y2="18"/>
+              </g>
+              <text x="510" y="150" text-anchor="middle" font-size="12" fill="var(--ink)">Add, edit, and remove</text>
+              <text x="510" y="168" text-anchor="middle" font-size="12" fill="var(--ink)">physical school locations</text>
+            </g>
+
+            <!-- Standalone card 3: Teacher-Group Assignment -->
+            <g font-family="IBM Plex Sans, sans-serif">
+              <rect x="680" y="46" width="280" height="150" rx="10" fill="none" stroke="var(--role-admin)" stroke-opacity="0.55"/>
+              <rect x="680" y="46" width="280" height="30" rx="10" fill="var(--role-admin-soft)"/>
+              <rect x="680" y="66" width="280" height="10" fill="var(--role-admin-soft)"/>
+              <text x="820" y="66" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ink)">[eh_teacher_group_assignment]</text>
+              <!-- icon: two nodes + link -->
+              <g transform="translate(790,98)" stroke="var(--role-admin)" stroke-width="1.8" fill="none" stroke-linecap="round">
+                <circle cx="4" cy="10" r="6"/>
+                <circle cx="52" cy="10" r="6"/>
+                <line x1="11" y1="10" x2="34" y2="10" stroke-dasharray="3,3"/>
+                <rect x="34" y="6" width="10" height="8" rx="4"/>
+              </g>
+              <text x="820" y="150" text-anchor="middle" font-size="12" fill="var(--ink)">Link a teacher to a group,</text>
+              <text x="820" y="168" text-anchor="middle" font-size="12" fill="var(--ink)">many-to-many</text>
+            </g>
+
+            <!-- Teacher Portal frame -->
+            <g>
+              <rect x="40" y="240" width="620" height="440" rx="12" fill="none" stroke="var(--ink)" stroke-opacity="0.6"/>
+              <rect x="40" y="240" width="620" height="34" rx="12" fill="var(--paper-raised)" stroke="var(--ink)" stroke-opacity="0.6"/>
+              <rect x="40" y="262" width="620" height="12" fill="var(--paper-raised)"/>
+              <circle cx="58" cy="257" r="4" fill="var(--muted)" opacity="0.5"/>
+              <circle cx="72" cy="257" r="4" fill="var(--muted)" opacity="0.5"/>
+              <circle cx="86" cy="257" r="4" fill="var(--muted)" opacity="0.5"/>
+              <text x="350" y="261" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" fill="var(--ink)">[eh_teacher_portal]</text>
+              <text x="646" y="261" text-anchor="end" font-family="IBM Plex Sans, sans-serif" font-size="11" fill="var(--role-teacher)">Teacher +admin tabs</text>
+
+              <!-- tab row 1 -->
+              <g font-family="IBM Plex Sans, sans-serif" font-size="12">
+                <rect x="56" y="288" width="106" height="28" rx="14" fill="var(--role-teacher-soft)"/>
+                <text x="109" y="306" text-anchor="middle" fill="var(--role-teacher)">My Groups</text>
+
+                <rect x="170" y="288" width="132" height="28" rx="14" fill="var(--role-teacher-soft)"/>
+                <text x="236" y="306" text-anchor="middle" fill="var(--role-teacher)">Assign Students</text>
+
+                <rect x="310" y="288" width="106" height="28" rx="14" fill="var(--role-teacher-soft)"/>
+                <text x="363" y="306" text-anchor="middle" fill="var(--role-teacher)">Attendance</text>
+              </g>
+              <!-- tab row 2 -->
+              <g font-family="IBM Plex Sans, sans-serif" font-size="12">
+                <rect x="56" y="324" width="146" height="28" rx="14" fill="var(--role-teacher-soft)"/>
+                <text x="129" y="342" text-anchor="middle" fill="var(--role-teacher)">Review Recordings</text>
+
+                <g transform="translate(214,324)">
+                  <rect width="128" height="28" rx="14" fill="var(--role-admin-soft)"/>
+                  <path d="M15,15 a4,4 0 0 1 8,0 v3 h2 v-3 a6,6 0 0 0 -12,0 v3 h2 z" fill="var(--role-admin)"/>
+                  <rect x="13" y="17" width="12" height="9" rx="1.5" fill="var(--role-admin)"/>
+                  <text x="76" y="19" text-anchor="middle" font-size="12" fill="var(--role-admin)">Season Reset</text>
+                </g>
+
+                <g transform="translate(354,324)">
+                  <rect width="72" height="28" rx="14" fill="var(--role-admin-soft)"/>
+                  <path d="M13,14 a4,4 0 0 1 8,0 v3 h2 v-3 a6,6 0 0 0 -12,0 v3 h2 z" fill="var(--role-admin)"/>
+                  <rect x="11" y="16" width="12" height="9" rx="1.5" fill="var(--role-admin)"/>
+                  <text x="48" y="18" text-anchor="middle" font-size="12" fill="var(--role-admin)">Admin</text>
+                </g>
+              </g>
+
+              <!-- content preview: three function icons -->
+              <line x1="56" y1="372" x2="644" y2="372" stroke="var(--line)"/>
+              <g font-family="IBM Plex Sans, sans-serif" font-size="12" fill="var(--ink)">
+                <g transform="translate(110,410)" stroke="var(--role-teacher)" stroke-width="1.8" fill="none" stroke-linecap="round">
+                  <line x1="-20" y1="-6" x2="20" y2="-6"/>
+                  <line x1="-20" y1="4" x2="20" y2="4"/>
+                  <line x1="-20" y1="14" x2="8" y2="14"/>
+                </g>
+                <text x="110" y="452" text-anchor="middle">Roster &amp; groups</text>
+
+                <g transform="translate(350,392)" stroke="var(--role-teacher)" stroke-width="1.6" fill="none">
+                  <rect x="-24" y="0" width="14" height="14" rx="2"/>
+                  <rect x="-6" y="0" width="14" height="14" rx="2"/>
+                  <rect x="12" y="0" width="14" height="14" rx="2"/>
+                  <rect x="-24" y="18" width="14" height="14" rx="2" fill="var(--role-teacher-soft)"/>
+                  <rect x="-6" y="18" width="14" height="14" rx="2"/>
+                  <rect x="12" y="18" width="14" height="14" rx="2" fill="var(--role-teacher-soft)"/>
+                </g>
+                <text x="350" y="452" text-anchor="middle">Attendance</text>
+
+                <g transform="translate(560,406)" stroke="var(--role-teacher)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="0" cy="0" r="18" stroke-opacity="0.55"/>
+                  <polyline points="-8,0 -2,7 10,-8"/>
+                </g>
+                <text x="560" y="452" text-anchor="middle">Mark a review</text>
+              </g>
+              <text x="350" y="500" text-anchor="middle" font-size="12" fill="var(--muted)" font-style="italic">writes attendance &amp; reviews for the teacher's own groups</text>
+            </g>
+
+            <!-- Student Dashboard frame -->
+            <g>
+              <rect x="700" y="240" width="260" height="440" rx="12" fill="none" stroke="var(--ink)" stroke-opacity="0.6"/>
+              <rect x="700" y="240" width="260" height="34" rx="12" fill="var(--paper-raised)" stroke="var(--ink)" stroke-opacity="0.6"/>
+              <rect x="700" y="262" width="260" height="12" fill="var(--paper-raised)"/>
+              <circle cx="718" cy="257" r="4" fill="var(--muted)" opacity="0.5"/>
+              <circle cx="732" cy="257" r="4" fill="var(--muted)" opacity="0.5"/>
+              <circle cx="746" cy="257" r="4" fill="var(--muted)" opacity="0.5"/>
+              <text x="830" y="261" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--ink)">[eh_student_dashboard]</text>
+
+              <g font-family="IBM Plex Sans, sans-serif" font-size="11">
+                <rect x="716" y="288" width="68" height="28" rx="14" fill="var(--role-student-soft)"/>
+                <text x="750" y="306" text-anchor="middle" fill="var(--role-student)">Overview</text>
+
+                <rect x="788" y="288" width="64" height="28" rx="14" fill="var(--role-student-soft)"/>
+                <text x="820" y="306" text-anchor="middle" fill="var(--role-student)">Practice</text>
+
+                <rect x="856" y="288" width="88" height="28" rx="14" fill="var(--role-student-soft)"/>
+                <text x="900" y="306" text-anchor="middle" font-size="10" fill="var(--role-student)">My Recordings</text>
+              </g>
+
+              <line x1="716" y1="332" x2="944" y2="332" stroke="var(--line)"/>
+
+              <!-- donut: attendance -->
+              <g transform="translate(830,388)">
+                <circle r="26" fill="none" stroke="var(--line)" stroke-width="7"/>
+                <circle r="26" fill="none" stroke="var(--role-student)" stroke-width="7" stroke-dasharray="120 163" stroke-linecap="round" transform="rotate(-90)"/>
+                <text text-anchor="middle" y="5" font-family="IBM Plex Mono, monospace" font-size="13" fill="var(--ink)">74%</text>
+              </g>
+              <text x="830" y="432" text-anchor="middle" font-size="12" fill="var(--ink)">Attendance</text>
+
+              <!-- waveform: practice -->
+              <g transform="translate(795,480)" stroke="var(--role-student)" stroke-width="3" stroke-linecap="round">
+                <line x1="0" y1="6" x2="0" y2="-6"/>
+                <line x1="10" y1="12" x2="10" y2="-12"/>
+                <line x1="20" y1="3" x2="20" y2="-3"/>
+                <line x1="30" y1="14" x2="30" y2="-14"/>
+                <line x1="40" y1="7" x2="40" y2="-7"/>
+                <line x1="50" y1="10" x2="50" y2="-10"/>
+                <line x1="60" y1="4" x2="60" y2="-4"/>
+                <line x1="70" y1="9" x2="70" y2="-9"/>
+              </g>
+              <text x="830" y="512" text-anchor="middle" font-size="12" fill="var(--ink)">Practice recording</text>
+
+              <!-- review banner -->
+              <rect x="716" y="540" width="228" height="46" rx="8" fill="var(--role-student-soft)" stroke="var(--role-student)" stroke-opacity="0.5"/>
+              <g transform="translate(736,563)" stroke="var(--role-student)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <circle r="10" stroke-opacity="0.5"/>
+                <polyline points="-4,0 -1,4 5,-4"/>
+              </g>
+              <text x="760" y="559" font-size="11.5" fill="var(--role-student)" font-weight="600">Marked complete</text>
+              <text x="760" y="574" font-size="10.5" fill="var(--muted)">&mdash; teacher's review, if any</text>
+              <text x="830" y="616" text-anchor="middle" font-size="12" fill="var(--muted)" font-style="italic">reads back the teacher's own review</text>
+            </g>
+          </svg>
+          <figcaption>Tabs marked with a lock are visible only to admins &mdash; a regular teacher's Teacher Portal shows just the first row. Everything a student sees is scoped to their own account; there is no id or parameter a student can change to see someone else's.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DATAFLOW DIAGRAM ============ -->
+  <section class="diagram-section">
+    <div class="diagram-panel-dark">
+      <div class="wrap-wide">
+        <div class="diagram-head">
+          <div class="eyebrow">Dataflow</div>
+          <h2>What each action actually touches</h2>
+          <p class="lede">Every screen in the flow above reduces to one of these &mdash; a role writing to, or reading from, a small set of shared tables. Color marks which role the action belongs to; a solid line writes, a dashed line reads.</p>
+        </div>
+
+        <figure class="diagram-figure">
+          <svg viewBox="0 0 1000 660" role="img" aria-label="Dataflow diagram: Admin, Teacher, and Student actions on the left, connected to seven shared database tables on the right or below, with solid lines for writes and dashed lines for reads, color-coded by role.">
+            <defs>
+              <marker id="arrowAdmin" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="var(--role-admin)" />
+              </marker>
+              <marker id="arrowTeacher" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="var(--role-teacher)" />
+              </marker>
+              <marker id="arrowStudent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="var(--role-student)" />
+              </marker>
+            </defs>
+
+            <!-- legend -->
+            <g font-family="IBM Plex Sans, sans-serif" font-size="12" fill="var(--diagram-fg)">
+              <line x1="620" y1="26" x2="650" y2="26" stroke="var(--diagram-fg)" stroke-width="1.6" opacity="0.8"/>
+              <text x="656" y="30">writes</text>
+              <line x1="710" y1="26" x2="740" y2="26" stroke="var(--diagram-fg)" stroke-width="1.6" stroke-dasharray="4,3" opacity="0.8"/>
+              <text x="746" y="30">reads</text>
+            </g>
+
+            <!-- lane headers -->
+            <text x="40" y="34" font-family="IBM Plex Mono, monospace" font-size="12" letter-spacing="0.08em" fill="var(--role-admin)">ADMIN</text>
+            <text x="40" y="230" font-family="IBM Plex Mono, monospace" font-size="12" letter-spacing="0.08em" fill="var(--role-teacher)">TEACHER</text>
+            <text x="40" y="380" font-family="IBM Plex Mono, monospace" font-size="12" letter-spacing="0.08em" fill="var(--role-student)">STUDENT</text>
+
+            <!-- Admin nodes -->
+            <g font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="var(--diagram-fg)">
+              <rect x="40" y="46" width="220" height="38" rx="8" fill="none" stroke="var(--role-admin)"/>
+              <text x="150" y="70" text-anchor="middle">Import / manage roster</text>
+              <rect x="40" y="94" width="220" height="38" rx="8" fill="none" stroke="var(--role-admin)"/>
+              <text x="150" y="118" text-anchor="middle">Manage branches</text>
+              <rect x="40" y="142" width="220" height="38" rx="8" fill="none" stroke="var(--role-admin)"/>
+              <text x="150" y="166" text-anchor="middle">Assign teacher to group</text>
+              <rect x="290" y="46" width="230" height="38" rx="8" fill="none" stroke="var(--role-admin)"/>
+              <text x="405" y="70" text-anchor="middle">Add / deactivate teacher</text>
+              <rect x="290" y="94" width="230" height="38" rx="8" fill="none" stroke="var(--role-admin)"/>
+              <text x="405" y="118" text-anchor="middle">Season Reset</text>
+
+              <!-- Teacher nodes -->
+              <rect x="40" y="244" width="220" height="38" rx="8" fill="none" stroke="var(--role-teacher)"/>
+              <text x="150" y="268" text-anchor="middle">Manage groups &amp; roster</text>
+              <rect x="290" y="244" width="230" height="38" rx="8" fill="none" stroke="var(--role-teacher)"/>
+              <text x="405" y="268" text-anchor="middle">Take attendance</text>
+              <rect x="40" y="292" width="220" height="38" rx="8" fill="none" stroke="var(--role-teacher)"/>
+              <text x="150" y="316" text-anchor="middle">Review a chapter</text>
+
+              <!-- Student nodes -->
+              <rect x="40" y="394" width="220" height="38" rx="8" fill="none" stroke="var(--role-student)"/>
+              <text x="150" y="418" text-anchor="middle">Record practice audio</text>
+              <rect x="290" y="394" width="230" height="38" rx="8" fill="none" stroke="var(--role-student)"/>
+              <text x="405" y="418" text-anchor="middle">View overview / attendance</text>
+              <rect x="40" y="442" width="220" height="38" rx="8" fill="none" stroke="var(--role-student)"/>
+              <text x="150" y="466" text-anchor="middle">Open My Recordings</text>
+            </g>
+
+            <!-- DB layer -->
+            <g font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--diagram-fg)">
+              <rect x="600" y="70" width="150" height="46" rx="7" fill="var(--diagram-panel)" stroke="currentColor" opacity="0.9"/>
+              <text x="675" y="90" text-anchor="middle">Roster &amp;</text>
+              <text x="675" y="104" text-anchor="middle">Groups</text>
+
+              <rect x="770" y="70" width="150" height="46" rx="7" fill="var(--diagram-panel)" stroke="currentColor" opacity="0.9"/>
+              <text x="845" y="90" text-anchor="middle">Teacher</text>
+              <text x="845" y="104" text-anchor="middle">Assignments</text>
+
+              <rect x="600" y="132" width="150" height="46" rx="7" fill="var(--diagram-panel)" stroke="currentColor" opacity="0.9"/>
+              <text x="675" y="159" text-anchor="middle">Accounts &amp; Roles</text>
+
+              <rect x="770" y="132" width="150" height="46" rx="7" fill="var(--diagram-panel)" stroke="currentColor" opacity="0.9"/>
+              <text x="845" y="159" text-anchor="middle">Attendance</text>
+
+              <rect x="600" y="194" width="150" height="46" rx="7" fill="var(--diagram-panel)" stroke="currentColor" opacity="0.9"/>
+              <text x="675" y="214" text-anchor="middle">Practice</text>
+              <text x="675" y="228" text-anchor="middle">Recordings</text>
+
+              <rect x="770" y="194" width="150" height="46" rx="7" fill="var(--diagram-panel)" stroke="currentColor" opacity="0.9"/>
+              <text x="845" y="214" text-anchor="middle">Chapter</text>
+              <text x="845" y="228" text-anchor="middle">Reviews</text>
+
+              <rect x="600" y="256" width="320" height="40" rx="7" fill="none" stroke="currentColor" stroke-dasharray="4,3" opacity="0.7"/>
+              <text x="760" y="280" text-anchor="middle" opacity="0.85">Chapter Images &mdash; read-only, external</text>
+            </g>
+
+            <!-- Admin edges -->
+            <g fill="none" stroke="var(--role-admin)" stroke-width="1.5" opacity="0.85">
+              <path d="M260,65 C420,60 500,88 600,93" marker-end="url(#arrowAdmin)"/>
+              <path d="M260,113 C420,108 500,93 600,93" marker-end="url(#arrowAdmin)"/>
+              <path d="M260,161 C480,160 620,110 770,93" marker-end="url(#arrowAdmin)"/>
+              <path d="M405,84 C500,110 560,140 600,155" marker-end="url(#arrowAdmin)"/>
+              <path d="M520,65 C620,60 690,72 770,90" marker-end="url(#arrowAdmin)" stroke-dasharray="4,3"/>
+              <path d="M405,132 C500,155 560,190 600,217" marker-end="url(#arrowAdmin)"/>
+              <path d="M520,113 C620,150 700,190 770,217" marker-end="url(#arrowAdmin)"/>
+            </g>
+            <text x="475" y="188" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--role-admin)">deletes</text>
+
+            <!-- Teacher edges -->
+            <g fill="none" stroke="var(--role-teacher)" stroke-width="1.5" opacity="0.9">
+              <path d="M260,263 C420,220 520,140 600,100" marker-end="url(#arrowTeacher)"/>
+              <path d="M520,263 C620,230 700,190 770,166" marker-end="url(#arrowTeacher)"/>
+              <path d="M260,311 C450,290 630,260 770,228" marker-end="url(#arrowTeacher)" stroke-width="2.6"/>
+            </g>
+
+            <!-- Student edges -->
+            <g fill="none" stroke="var(--role-student)" stroke-width="1.5" opacity="0.9">
+              <path d="M260,413 C420,340 500,260 600,220" marker-end="url(#arrowStudent)"/>
+              <path d="M260,413 C500,340 680,300 760,276" marker-end="url(#arrowStudent)" stroke-dasharray="4,3"/>
+              <path d="M405,413 C550,340 650,220 770,166" marker-end="url(#arrowStudent)" stroke-dasharray="4,3"/>
+              <path d="M260,461 C480,400 560,300 620,225" marker-end="url(#arrowStudent)" stroke-dasharray="4,3"/>
+              <path d="M260,461 C500,420 700,280 780,225" marker-end="url(#arrowStudent)" stroke-dasharray="5,4" stroke-width="2.6"/>
+            </g>
+          </svg>
+          <figcaption>The one loop worth naming: a teacher's <em>Review a chapter</em> writes to Chapter Reviews; a student's <em>My Recordings</em> reads it back, alongside their own Practice Recordings.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ FOOTER ============ -->
+  <footer>
+    <div class="wrap">
+      <p class="colophon">eh-classroom-manager &middot; English House, T&uuml;rkiye</p>
+    </div>
+  </footer>
+
+</article>

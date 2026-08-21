@@ -217,6 +217,37 @@
     font-size: 13px;
 }
 
+/* Teacher's review for the chapter being viewed - only rendered at all
+   when one actually exists (see eh-cm-practice.js's reviewBannerNode()).
+   Color comes from .eh-review-status-completed/needs_revision/incomplete,
+   defined once in the shared eh-classroom.css and already used by the
+   teacher's own Review Recordings screen - this class intentionally only
+   sets border-STYLE/WIDTH (not border-color) plus layout, so the status
+   class's background/border-color/text color always wins rather than a
+   stylesheet-load-order accident deciding it. */
+.eh-recordings-review-banner {
+    border-style: solid;
+    border-width: 2px;
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+}
+.eh-recordings-review-status-line {
+    margin: 0 0 4px;
+    font-weight: 700;
+    font-size: 13px;
+}
+.eh-recordings-review-notes {
+    margin: 0;
+    font-size: 12.5px;
+    font-style: italic;
+}
+.eh-recordings-review-meta {
+    margin: 6px 0 0;
+    font-size: 11px;
+    opacity: 0.75;
+}
+
 .eh-recordings-chapter-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));

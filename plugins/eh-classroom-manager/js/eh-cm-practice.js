@@ -563,7 +563,21 @@
 
             post(chapterNumber).then(function (res) {
                 clear(main);
-                if (!res.success || !res.data || !res.data.recordings || !res.data.recordings.length) {
+                if (!res.success || !res.data) {
+                    main.appendChild(errorNode());
+                    return;
+                }
+
+                // Shown above the recordings themselves, only when a
+                // teacher has actually left a review for this chapter -
+                // see EH_CM_Data::get_student_chapter_review()'s docblock
+                // for why "no review yet" renders nothing rather than an
+                // "incomplete" badge.
+                if (res.data.review) {
+                    main.appendChild(reviewBannerNode(res.data.review));
+                }
+
+                if (!res.data.recordings || !res.data.recordings.length) {
                     main.appendChild(emptyNode('No recordings found for this chapter.'));
                     return;
                 }
@@ -624,6 +638,40 @@
             el.className = 'eh-recordings-error';
             el.textContent = 'Could not load your recordings. Please try again.';
             return el;
+        }
+
+        var REVIEW_STATUS_LABELS = {
+            completed: '✓ Marked complete by your teacher',
+            needs_revision: '✎ Your teacher asked for another try',
+            incomplete: 'Reviewed - marked incomplete',
+        };
+
+        /** The teacher's review for the chapter being viewed - status line, their notes (if any), who left it. Colored via the same .eh-review-status-* classes the teacher's own Review Recordings screen uses, so the color language matches on both sides. */
+        function reviewBannerNode(review) {
+            var status = review.completion_status || 'incomplete';
+            var banner = document.createElement('div');
+            banner.className = 'eh-recordings-review-banner eh-review-status-' + status;
+
+            var statusLine = document.createElement('p');
+            statusLine.className = 'eh-recordings-review-status-line';
+            statusLine.textContent = REVIEW_STATUS_LABELS[status] || REVIEW_STATUS_LABELS.incomplete;
+            banner.appendChild(statusLine);
+
+            if (review.teacher_notes) {
+                var notes = document.createElement('p');
+                notes.className = 'eh-recordings-review-notes';
+                notes.textContent = '“' + review.teacher_notes + '”';
+                banner.appendChild(notes);
+            }
+
+            if (review.reviewed_by_name) {
+                var meta = document.createElement('p');
+                meta.className = 'eh-recordings-review-meta';
+                meta.textContent = '— ' + review.reviewed_by_name;
+                banner.appendChild(meta);
+            }
+
+            return banner;
         }
 
         loadChapterList();

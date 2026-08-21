@@ -2,7 +2,7 @@
 /**
  * Plugin Name: EH Classroom Manager
  * Description: Branches, groups, teacher-to-group assignment, attendance, picture+voice practice recordings, a unified teacher portal, and a student dashboard, all in one plugin. Replaces: EH Group Manager, Assign Students to Groups, EH Take Attendance, GAR Attendance Plugin, My Audio Recorder Plugin, Student Recording Gallery, Recording Viewer Plugin.
- * Version: 1.4.0
+ * Version: 1.4.1
  * Author: Spencer Rhein
  *
  * WHY THIS PLUGIN EXISTS
@@ -34,6 +34,12 @@
  * "Admin" tab to the teacher portal - add a teacher account, deactivate one
  * (see EH_CM_Data::deactivate_teacher()), and a link to the existing
  * Student List Importer - see class-eh-cm-admin-dashboard.php.
+ *
+ * v1.4.1 closes a gap found while documenting the plugin's dataflow: a
+ * teacher's chapter review (status + notes, left via Review Recordings)
+ * was write-only - nothing on the student side ever read it back. My
+ * Recordings now shows the review for a chapter, when one exists, above
+ * that chapter's recordings - see EH_CM_Data::get_student_chapter_review().
  *
  * SHORTCODES:
  *   [eh_group_manager]              - admin: rename/delete groups
@@ -77,7 +83,7 @@
 
 defined('ABSPATH') || exit;
 
-define('EH_CM_VERSION', '1.4.0');
+define('EH_CM_VERSION', '1.4.1');
 define('EH_CM_DIR', plugin_dir_path(__FILE__));
 define('EH_CM_URL', plugin_dir_url(__FILE__));
 

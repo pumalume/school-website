@@ -958,6 +958,53 @@ class EH_CM_Data {
         ", $student_id, $chapter_number), ARRAY_A);
     }
 
+    /**
+     * The teacher's review (status/notes) for one of this student's
+     * chapters, if one has actually been left yet - shown on the
+     * student's own My Recordings tab so a review isn't a write-only
+     * destination (previously: a teacher could mark a chapter reviewed
+     * via the Review Recordings tab, and the student had no way to ever
+     * see that - it only lived in ie_student_chapter_completion, read
+     * only by teacher-side code).
+     *
+     * Looked up against the student's CURRENT group - ehStudentsGroup
+     * keeps no history, and a review row is keyed by student+chapter+
+     * group (see save_completion_review()) - so this is the same
+     * scoping a teacher already sees on the Review Recordings side, not
+     * a new limitation. In the rare case a student changed groups after
+     * a review was left, that old review stops surfacing here, exactly
+     * as it would stop surfacing for a teacher browsing by group too.
+     *
+     * @return array{completion_status: string, teacher_notes: string, reviewed_date: ?string, reviewed_by_name: ?string}|null
+     *   null if the student has no current group, or nothing has been
+     *   reviewed yet - callers should treat null as "don't show anything"
+     *   rather than defaulting to an "incomplete" status, since most
+     *   chapters simply haven't been looked at by a teacher yet and
+     *   showing an "incomplete" badge for that would read as a mark
+     *   against the student rather than "not reviewed yet."
+     */
+    public static function get_student_chapter_review($student_id, $chapter_number) {
+        global $wpdb;
+        $sg = self::T_STUDENT_GROUP;
+        $group_id = $wpdb->get_var($wpdb->prepare(
+            "SELECT groupId FROM {$sg} WHERE studentId = %d",
+            $student_id
+        ));
+        if (!$group_id) {
+            return null;
+        }
+
+        $comp = self::T_CHAPTER_COMPLETION;
+        $review = $wpdb->get_row($wpdb->prepare("
+            SELECT c.completion_status, c.teacher_notes, c.reviewed_date, u.display_name AS reviewed_by_name
+            FROM {$comp} c
+            LEFT JOIN {$wpdb->users} u ON u.ID = c.reviewed_by
+            WHERE c.student_id = %d AND c.chapter_id = %d AND c.group_id = %d
+        ", $student_id, $chapter_number, (int) $group_id), ARRAY_A);
+
+        return $review ?: null;
+    }
+
     /* ---------------------------------------------------------------
      * Teacher/admin review of recordings
      * ------------------------------------------------------------- */
